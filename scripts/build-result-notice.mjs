@@ -12,6 +12,9 @@
 //     第二輪預設不印時刻；要拿掉就給 --deadline-time ""。
 //   --by-tower：依 AB、CD、EF、GH 棟各產一份（檔名加 -AB 等），張貼在各棟海報旁（經理 2026-11-26）；
 //     店面（S 開頭）另產一份 -店面；工作人員公告版本來就不列。需要有戶號欄。
+//   --merge（搭配 --by-tower）：分棟各份依序合成 --out 一份，每棟從新的一頁開始，各棟頁碼自己算。
+//   --a3：每頁等比放大成 A3（版面同 A4、字變大），張貼用。
+//   第一輪正式（2026-12-01）：--by-tower --merge --a3
 //
 // 版面：每頁兩欄、每欄固定列數，自己分頁（不靠瀏覽器斷表格，表頭每欄都重印）。
 import { readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs'
@@ -35,6 +38,8 @@ const watermark = arg('watermark', '樣張')
 const sample = process.argv.includes('--sample') || process.argv.includes('--watermark')
 const outBase = resolve(arg('out', csvPath.replace(/\.csv$/i, '') + '-公告.pdf'))
 const byTower = process.argv.includes('--by-tower')
+const a3 = process.argv.includes('--a3')
+const merge = process.argv.includes('--merge')
 
 const allRows = parseCSVObjects(readFileSync(csvPath, 'utf8').replace(/^\ufeff/, ''))
 const hasHid = allRows.some((r) => r.戶號)
@@ -228,6 +233,7 @@ if (!existsSync(outPdf)) {
 }
 console.log(`✅ ${group ? `[${group}] ` : ''}${outPdf}`)
 console.log(`   機車：配到 ${assigned.length}、未中 ${missed.length}、待第二輪／待安排 ${waiting.length}；自行車：配到 ${bikeAssigned.length}、待第二輪 ${bikeWaiting.length}、未配到 ${bikeMissed.length}；共 ${sheets.length} 頁${sample ? `（${watermark}）` : ''}`)
+return outPdf
 }
 
 // 棟別組（經理 2026-11-26：依 AB、CD、EF、GH 棟列表，張貼在各棟海報旁）
@@ -238,15 +244,55 @@ const GROUPS = [
   ['GH', 'G、H 棟', /^[GH]\d+-\d+$/],
   ['店面', '店面', /^S\d+-\d+$/],
 ]
+const outputs = []
 if (byTower) {
   const covered = new Set()
   for (const [suffix, label, re] of GROUPS) {
     const sub = allRows.filter((r) => re.test(String(r.戶號 || '')))
     sub.forEach((r) => covered.add(r))
-    if (sub.length) build(sub, label, outBase.replace(/\.pdf$/i, `-${suffix}.pdf`))
+    if (sub.length) outputs.push(build(sub, label, outBase.replace(/\.pdf$/i, `-${suffix}.pdf`)))
   }
   const left = allRows.filter((r) => !covered.has(r))
   if (left.length) console.log(`⚠️ 有 ${left.length} 列不屬於任何棟別（戶號：${[...new Set(left.map((r) => r.戶號))].join('、')}），未列入分棟公告`)
 } else {
-  build(allRows, '', outBase)
+  outputs.push(build(allRows, '', outBase))
+}
+
+// ── 後製：--a3 每頁等比放大成 A3（版面不變、字變大，張貼用）；--merge 把分棟各份依序合成一份（每棟從新的一頁開始）──
+// 2026-12-01 第一輪正式公告＝ --by-tower --merge --a3（使用者：一份檔、按棟分頁、A3）。
+if (a3 || (merge && byTower)) {
+  const { PDFDocument } = await import('pdf-lib')
+  const A3 = [841.89, 1190.55]
+  const pagesOf = async (file) => {
+    const src = await PDFDocument.load(readFileSync(file))
+    return { src, idx: src.getPageIndices() }
+  }
+  const addPages = async (dst, file) => {
+    const { src, idx } = await pagesOf(file)
+    if (!a3) {
+      for (const p of await dst.copyPages(src, idx)) dst.addPage(p)
+      return
+    }
+    for (const p of await dst.embedPdf(src, idx)) {
+      const s = Math.min(A3[0] / p.width, A3[1] / p.height)
+      dst.addPage(A3).drawPage(p, { x: (A3[0] - p.width * s) / 2, y: (A3[1] - p.height * s) / 2, xScale: s, yScale: s })
+    }
+  }
+  if (merge && byTower) {
+    const dst = await PDFDocument.create()
+    for (const f of outputs) await addPages(dst, f)
+    writeFileSync(outBase, await dst.save())
+    for (const f of outputs) {
+      rmSync(f)
+      rmSync(f.replace(/\.pdf$/i, '.html'), { force: true })
+    }
+    console.log(`✅ 合併 ${outputs.length} 份${a3 ? '（A3）' : ''} → ${outBase}（共 ${dst.getPageCount()} 頁）`)
+  } else {
+    for (const f of outputs) {
+      const dst = await PDFDocument.create()
+      await addPages(dst, f)
+      writeFileSync(f, await dst.save())
+    }
+    console.log(`✅ 已轉 A3：${outputs.length} 份`)
+  }
 }
