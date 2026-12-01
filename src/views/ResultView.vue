@@ -6,6 +6,7 @@ import { computed, onMounted } from 'vue'
 import { RouterLink } from 'vue-router'
 import { sessionHousehold, refreshHousehold } from '../store/session.js'
 import { feeFor } from '../data/fee.js'
+import { formatDeadline } from '../data/deadline.js'
 import { vehicleResultStatus, NEXT_STAGE_STATUS } from '../data/vehicleStatus.js'
 import { displaySeatIds } from '../map/seat-id.js'
 import { displayVehicleLabel } from '../data/vehicle.js'
@@ -79,7 +80,7 @@ const hasPending = computed(() => rows.value.some((r) => r.s.key === 'pending'))
               </td>
               <td class="px-3 py-2 text-slate-600">
                 <template v-if="s.key === 'paid'">已繳清</template>
-                <template v-else-if="s.key === 'pending'">{{ feeFor(v.車種) }} 元<span v-if="v.簽約期限"> · {{ v.簽約期限 }}</span></template>
+                <template v-else-if="s.key === 'pending'">{{ feeFor(v.車種) }} 元<span v-if="v.簽約期限"> · 請於 {{ formatDeadline(v.簽約期限) }}繳費</span></template>
                 <template v-else>—</template>
               </td>
             </tr>

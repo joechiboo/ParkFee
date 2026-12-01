@@ -8,6 +8,7 @@ import { editTarget } from '../store/editTarget.js'
 import { sessionHousehold, sessionPlate, clearSession, refreshHousehold } from '../store/session.js'
 import { tryAdminLogin, isAdminAccount } from '../store/roles.js'
 import { feeFor } from '../data/fee.js'
+import { formatDeadline } from '../data/deadline.js'
 import { displaySeatIds } from '../map/seat-id.js'
 import { displayVehicleLabel } from '../data/vehicle.js'
 
@@ -112,8 +113,8 @@ function logout() {
                     <span v-if="!v.車位編號 && v.配位狀態 === HEAVY_WAIT_STATUS" class="text-slate-500">· 非重機車位確定後，若有多餘機車位再行安排</span>
                     <span v-if="!v.車位編號 && v.配位狀態 === NEXT_STAGE_STATUS" class="text-slate-500">· 第 2 輛起於 12/15 第二輪再分配</span>
                     <span v-if="v.車位編號 && v.已繳費" class="text-slate-500">· 已繳費</span>
-                    <span v-else-if="v.配位狀態 === '志願小位'" class="text-slate-500">· 一年 {{ feeFor(v.車種).toLocaleString() }} 元，請於 12/1 公告後 10 日內簽約繳費</span>
-                    <span v-else-if="v.車位編號" class="text-slate-500">· {{ feeFor(v.車種) }} 元 · 簽約 {{ v.簽約期限 || '公告後10日內' }}</span>
+                    <span v-else-if="v.配位狀態 === '志願小位'" class="text-slate-500">· 一年 {{ feeFor(v.車種).toLocaleString() }} 元，請於 {{ formatDeadline(v.簽約期限) || '12/1 公告後 10 日內' }}繳費</span>
+                    <span v-else-if="v.車位編號" class="text-slate-500">· {{ feeFor(v.車種).toLocaleString() }} 元 · 請於 {{ formatDeadline(v.簽約期限) || '公告後 10 日內' }}繳費</span>
                   </template>
                   <span v-else class="text-slate-400">未公布</span>
                 </td>
