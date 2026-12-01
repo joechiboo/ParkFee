@@ -52,10 +52,56 @@ function onKindChange() {
   if (isHeavyForm.value) form.value.配位狀態 = '分配'
 }
 
-// 佔用 = 物業鎖定(locked) ∪ 抽籤分配(!locked)。抽籤分配只顯示、不可解除（避免誤清中籤者結果）。
+// 佔用 = 物業鎖定(locked) ∪ 抽籤分配(!locked)。
+// 2026-12-01 第一輪已發佈：抽籤分配的格子視同正式配位，可解除（住戶放棄）、可換位（伍二（十三），每次 100 元）。
 const lotteryCount = computed(() => assignments.value.filter((a) => !a.locked).length)
 const selectedAssign = computed(() => (selected.value ? assignMap.value.get(String(selected.value.id)) : null))
 const selectedIsLottery = computed(() => !!selectedAssign.value && !selectedAssign.value.locked)
+const selectedHeld = computed(() => !!selectedAssign.value?.車號)
+
+// ── 換位：把持有這格的車搬到另一個空位，狀態與繳費原樣帶過去（後端指派同一車號會自動放掉舊格）──
+const moveTarget = ref('')
+const moveTargetSeat = computed(() => {
+  const id = normalizeSeatInput(moveTarget.value)
+  return id ? seats.find((s) => String(s.id) === id) || null : null
+})
+const moveProblem = computed(() => {
+  if (!moveTarget.value.trim()) return ''
+  const t = moveTargetSeat.value
+  if (!t) return '沒有這個機車位編號'
+  if (String(t.id) === String(selected.value?.id)) return '跟目前車位相同'
+  const h = assignMap.value.get(String(t.id))
+  if (h) return `車位 ${t.id} 已由 ${h.戶號 || '—'}（${h.車號 || '保留位'}）持有`
+  if (isLocked(t.id)) return `車位 ${t.id} 已鎖定（動線、維修、公益等），不能換過去`
+  return ''
+})
+async function doMove() {
+  const a = selectedAssign.value
+  const t = moveTargetSeat.value
+  if (!a?.車號 || !t || moveProblem.value) return
+  if (!window.confirm(`把 ${a.戶號}（${a.車號}）從車位 ${selected.value.id} 換到 ${t.id}？\n\n狀態「${a.配位狀態 || '分配'}」、${a.已繳費 ? '已繳費' : '未繳費'}照舊帶過去。\n換位費 100 元請先收、開收據。`)) return
+  err.value = ''
+  saving.value = true
+  try {
+    await assignSeat({
+      車位編號: String(t.id),
+      車位類型: t.type,
+      車位公益: !!t.public,
+      車號: a.車號,
+      配位狀態: a.配位狀態 || '分配',
+      已繳費: !!a.已繳費,
+    })
+    await refreshLocked()
+    await reloadAssignments()
+    moveTarget.value = ''
+    selected.value = null
+  } catch (e) {
+    if (e instanceof AssignNeedsConfirm) err.value = e.message
+    else err.value = e?.message || '換位失敗'
+  } finally {
+    saving.value = false
+  }
+}
 
 const STATUS_OPTIONS = ['志願小位', '無障礙', '保留', '維修', '分配']
 
@@ -190,6 +236,7 @@ async function runBatch(mode) {
 function selectSeat(s) {
   err.value = ''
   selected.value = s
+  moveTarget.value = ''
   const a = assignMap.value.get(String(s.id))
   // 這台車若已佔兩格，帶出另一格，改繳費時不用重選。
   const other = a?.車號
@@ -242,6 +289,10 @@ async function doUnlock(seatId) {
   saving.value = true
   try {
     const a = assignMap.value.get(String(seatId))
+    if (a?.車號 && !window.confirm(`解除 ${a.戶號 || ''}（${a.車號}）的車位 ${seatId}？\n\n繳費狀態會一併清除，車位回到可配池。\n要換到別格請改用下方「換位」，不要先解除。`)) {
+      saving.value = false
+      return
+    }
     await unlockSeat(seatId, a?.車號 || '')
     await reloadAssignments()
     if (selected.value && String(selected.value.id) === String(seatId)) selected.value = null
@@ -267,7 +318,7 @@ function typeStroke(s) {
 function decorate(s) {
   const a = assignMap.value.get(String(s.id))
   const isLk = a?.locked // 物業鎖定（紅，可解除）
-  const isLot = a && !a.locked // 抽籤分配（琥珀，僅顯示）
+  const isLot = a && !a.locked // 抽籤分配（琥珀）
   const sel = selected.value && String(selected.value.id) === String(s.id)
   return {
     fill: isLk ? '#ef4444' : isLot ? '#f59e0b' : typeFill(s),
@@ -298,7 +349,8 @@ function decorate(s) {
       <p class="mt-1 text-sm text-slate-500">
         點車位 → 右側填<b>車號/類型/繳費</b> → <b>指派（鎖定）</b>。指派者<b>不進抽籤、選位頁不可選</b>。
         抽籤前用來確定<b>志願小位／無障礙</b>（先繳費）與<b>保留位</b>；重機不抽籤，事後在這裡指派<b>相鄰兩個大位</b>。
-        目前鎖定 <b class="text-rose-600">{{ lockedIds.length }}</b> 格<span v-if="lotteryCount"> · 抽籤已分 <b class="text-amber-600">{{ lotteryCount }}</b> 格（琥珀，不可解除）</span>。
+        目前鎖定 <b class="text-rose-600">{{ lockedIds.length }}</b> 格<span v-if="lotteryCount"> · 抽籤已分 <b class="text-amber-600">{{ lotteryCount }}</b> 格（琥珀）</span>。
+        住戶要<b>換位</b>：點他現在的車位 → 下方「換位」填新車位（每次 100 元，先收費）。
         <span v-if="saving" class="text-slate-400">· 處理中…</span>
         <span v-if="err" class="text-rose-600">· {{ err }}</span>
       </p>
@@ -327,6 +379,14 @@ function decorate(s) {
                   v-else-if="selectedIsLottery"
                   class="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-700"
                 >抽籤已分</span>
+              </div>
+
+              <div v-if="selectedHeld" class="mt-2 rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-sm">
+                <div><b>{{ selectedAssign.戶號 }}</b> · <span class="font-mono">{{ selectedAssign.車號 }}</span> · {{ selectedAssign.配位狀態 || '分配' }}</div>
+                <div class="text-xs" :class="selectedAssign.已繳費 ? 'text-emerald-700' : 'text-amber-700'">
+                  {{ selectedAssign.已繳費 ? `已繳費${selectedAssign.繳費來源 ? '（' + selectedAssign.繳費來源 + '）' : ''}` : '未繳費' }}
+                  <span v-if="selectedAssign.簽約期限" class="text-slate-500"> · 期限 {{ selectedAssign.簽約期限 }}</span>
+                </div>
               </div>
 
               <label class="mt-3 block text-xs font-medium text-slate-600">車號（選填，留空＝純保留位）</label>
@@ -370,7 +430,7 @@ function decorate(s) {
                 ⚠️ <b>公益設施車位</b>——依辦法伍二（二）限<b>社會住宅承租戶</b>承租。指派非社宅戶時會再次確認。
               </p>
               <p v-if="selectedIsLottery" class="mt-2 rounded bg-amber-50 px-2 py-1 text-xs text-amber-700">
-                此位為<b>抽籤分配</b>給 {{ selectedAssign.戶號 }}。可勾繳費後「指派並鎖定」標記已繳；不提供解除以免清掉中籤結果。
+                此位為<b>抽籤分配</b>給 {{ selectedAssign.戶號 }}。櫃台收費可勾「已繳費」後按「更新指派」。
               </p>
 
               <div class="mt-4 flex gap-2">
@@ -378,14 +438,38 @@ function decorate(s) {
                   class="flex-1 rounded bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
                   :disabled="saving || heavyBlocked"
                   @click="doAssign()"
-                >{{ isLocked(selected.id) ? '更新指派' : '指派並鎖定' }}</button>
+                >{{ isLocked(selected.id) || selectedHeld ? '更新指派' : '指派並鎖定' }}</button>
                 <button
-                  v-if="isLocked(selected.id)"
+                  v-if="isLocked(selected.id) || selectedIsLottery"
                   class="rounded border border-rose-300 px-3 py-2 text-sm text-rose-600 hover:bg-rose-50 disabled:opacity-50"
                   :disabled="saving"
                   @click="doUnlock(selected.id)"
                 >解除</button>
               </div>
+
+              <div v-if="selectedHeld && selectedAssign.車種 !== '重機'" class="mt-4 border-t border-slate-200 pt-3">
+                <div class="text-xs font-medium text-slate-600">換位（每次 100 元，先收費開收據）</div>
+                <div class="mt-1 flex gap-2">
+                  <input
+                    v-model="moveTarget"
+                    placeholder="新車位編號"
+                    inputmode="numeric"
+                    class="w-full rounded border border-slate-300 px-2 py-1.5 font-mono text-sm"
+                    @keyup.enter="doMove"
+                  />
+                  <button
+                    class="shrink-0 rounded bg-emerald-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:opacity-50"
+                    :disabled="saving || !moveTargetSeat || !!moveProblem"
+                    @click="doMove"
+                  >換位</button>
+                </div>
+                <p v-if="moveProblem" class="mt-1 text-xs text-rose-600">{{ moveProblem }}</p>
+                <p v-else-if="moveTargetSeat" class="mt-1 text-xs text-slate-500">
+                  {{ selected.id }}（{{ selected.type }}）→ {{ moveTargetSeat.id }}（{{ moveTargetSeat.type }}）；狀態與繳費照舊
+                </p>
+                <p class="mt-1 text-xs text-slate-400">兩戶互換：先把一戶換到空位，另一戶換進來，再換回去。</p>
+              </div>
+              <p v-else-if="selectedHeld" class="mt-3 text-xs text-slate-400">重機占兩格，換位請直接點新的大位重新指派（選相鄰大位）。</p>
             </template>
           </div>
 
