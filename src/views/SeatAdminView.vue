@@ -7,7 +7,8 @@ import SeatMap from '../components/SeatMap.vue'
 import { motorSeats, bikeSeats } from '../map/seats.js'
 import { heavyPartners } from '../map/heavy-pair.js'
 import { KIND, compareSeatId, displaySeatId, normalizeSeatInput } from '../map/seat-id.js'
-import { lockedSeats, refreshLocked, listAssignments, assignSeat, unlockSeat, batchLock, AssignNeedsConfirm } from '../store/locked.js'
+import { lockedSeats, refreshLocked, listAssignments, assignSeat, unlockSeat, batchLock, markPaid, AssignNeedsConfirm } from '../store/locked.js'
+import { paidHouseholdsFrom, parseExportText, roundCategory } from '../data/shequbang.js'
 import { sessionHousehold } from '../store/session.js'
 import { isAdmin } from '../store/roles.js'
 
@@ -158,6 +159,86 @@ async function releaseUnpaid() {
   releaseMsg.value = `已解除 ${done} 台${failed.length ? `；失敗 ${failed.length} 台：${failed.join('、')}` : ''}`
   saving.value = false
 }
+// ── 匯入社區幫繳費檔（2026-12-02）：秘書/管理員在網頁上做 scripts/import-paid-from-shequbang.mjs 的事 ──
+// 社區幫「帳單列表 → 收費類別選該輪 → 下載檔案」的 Big5 CSV → 預覽（跟系統配位逐戶對）→ 確認才寫。
+// 規則與 CLI 共用 src/data/shequbang.js；寫入走 assign-seat op=pay（只標已配位、還沒繳的機車，已繳者不蓋來源）。
+const payRound = ref(new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10) >= '2026-12-16' ? 2 : 1)
+const payFileName = ref('')
+const payRows = ref(null) // 匯出檔解析後的列；null＝還沒選檔
+const payMsg = ref('')
+const payErr = ref('')
+async function onPayFile(e) {
+  const file = e.target.files?.[0]
+  e.target.value = '' // 同一個檔再選一次也觸發
+  payMsg.value = ''
+  payErr.value = ''
+  payRows.value = null
+  payFileName.value = ''
+  if (!file) return
+  try {
+    const text = new TextDecoder('big5').decode(await file.arrayBuffer())
+    const rows = parseExportText(text)
+    if (!rows.length || !('繳費狀態' in rows[0]) || !('住戶地址' in rows[0])) {
+      payErr.value = '這不是社區幫「帳單列表 → 下載檔案」的匯出檔（找不到 住戶地址／繳費狀態 欄）。「對帳單下載」的檔案不能用。'
+      return
+    }
+    payRows.value = rows
+    payFileName.value = file.name
+  } catch (x) {
+    payErr.value = `讀檔失敗：${x?.message || x}`
+  }
+}
+const payCategory = computed(() => roundCategory(payRound.value))
+// 預覽：社區幫的已繳／未繳戶，對照系統每戶「已配位的機車」（一台只算一次；自行車不收這筆）
+const payPreview = computed(() => {
+  if (!payRows.value) return null
+  const r = paidHouseholdsFrom(payRows.value, { category: payCategory.value })
+  const other = payRows.value.filter((x) => String(x.收費類別 ?? '').includes(roundCategory(payRound.value === 1 ? 2 : 1))).length
+  const cars = new Map() // 戶號 → [{車號, 已繳費}]
+  const seen = new Set()
+  for (const a of assignments.value) {
+    if (!a.車號 || !a.戶號 || isBikeRow(a) || seen.has(a.車號)) continue
+    seen.add(a.車號)
+    if (!cars.has(a.戶號)) cars.set(a.戶號, [])
+    cars.get(a.戶號).push(a)
+  }
+  const billed = new Set([...r.已繳戶號, ...r.未繳戶號, ...r.部分繳])
+  const willMark = [] // 社區幫已繳、系統還有未繳的車 → 這次會標
+  const already = [] // 社區幫已繳、系統也已標過
+  for (const id of r.已繳戶號) {
+    const list = cars.get(id) || []
+    const todo = list.filter((a) => !a.已繳費)
+    if (todo.length) willMark.push({ 戶號: id, 台數: todo.length })
+    else if (list.length) already.push(id)
+  }
+  const noSeat = [...billed].filter((id) => !cars.has(id)).sort() // 社區幫有帳單，系統沒配位
+  // 系統有配位、還沒繳，這份檔卻沒有這戶的帳單 → 可能漏開帳單（第二輪時第一輪已繳的車不會出現在這裡）
+  const noBill = [...cars.entries()]
+    .filter(([id, list]) => !billed.has(id) && list.some((a) => !a.已繳費))
+    .map(([id]) => id)
+    .sort()
+  return { ...r, other, willMark, willMarkCars: willMark.reduce((s, x) => s + x.台數, 0), already, noSeat, noBill }
+})
+async function applyPaid() {
+  const p = payPreview.value
+  if (!p || !p.已繳戶號.length) return
+  const today = new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10)
+  const 來源 = `社區幫第${payRound.value === 2 ? '二' : '一'}輪 ${today}`
+  if (!confirm(`把社區幫已繳的 ${p.已繳戶號.length} 戶標成已繳費？\n預計新標 ${p.willMark.length} 戶／${p.willMarkCars} 台；已標過的不會重複。\n來源記「${來源}」，標錯可由管理員撤回。`)) return
+  payErr.value = ''
+  payMsg.value = ''
+  saving.value = true
+  try {
+    const d = await markPaid(p.已繳戶號, 來源)
+    await reloadAssignments()
+    payMsg.value = `✅ 已標記 ${d.戶數} 戶／${d.台數} 台（來源「${來源}」）${d.查無戶號?.length ? `；系統沒有已配位機車的戶：${d.查無戶號.join('、')}` : ''}`
+  } catch (x) {
+    payErr.value = x?.message || '標記失敗'
+  } finally {
+    saving.value = false
+  }
+}
+
 function defaultStatus(s) {
   if (s.type === '無障礙') return '無障礙'
   if (s.type === '小') return '志願小位'
@@ -531,6 +612,48 @@ function decorate(s) {
               <span v-if="parsedValid.length" class="text-xs text-slate-500">解析到 {{ parsedValid.length }} 格</span>
               <span v-if="batchMsg" class="text-xs text-slate-700">{{ batchMsg }}</span>
             </div>
+          </div>
+
+          <!-- 匯入社區幫繳費檔：把社區幫已繳的戶標進系統（批次解除未繳之前先做） -->
+          <div class="rounded-lg border border-emerald-200 bg-emerald-50 p-4">
+            <div class="font-semibold text-emerald-800">匯入社區幫繳費檔</div>
+            <p class="mt-1 text-xs text-emerald-700">
+              社區幫「繳管理費 → 帳單列表」→ 清除條件 → 收費類別選該輪 →「下載檔案」，把檔案選進來。先看預覽，確認後才寫入；可重複匯入，已標過的不會重複。
+            </p>
+            <div class="mt-2 flex flex-wrap items-center gap-3 text-xs text-emerald-900">
+              <label class="inline-flex items-center gap-1"><input v-model="payRound" type="radio" :value="1" class="size-3.5" />第一輪</label>
+              <label class="inline-flex items-center gap-1"><input v-model="payRound" type="radio" :value="2" class="size-3.5" />第二輪</label>
+              <input type="file" accept=".csv,text/csv" class="text-xs" @change="onPayFile" />
+            </div>
+            <p v-if="payErr" class="mt-2 text-xs text-rose-600">{{ payErr }}</p>
+            <div v-if="payPreview" class="mt-2 space-y-1 rounded bg-white p-2 text-xs text-slate-700">
+              <div class="text-slate-500">{{ payFileName }}・「{{ payCategory }}」帳單 {{ payPreview.帳單數 }} 張</div>
+              <p v-if="!payPreview.帳單數" class="text-rose-600">
+                檔案裡沒有「{{ payCategory }}」的帳單<template v-if="payPreview.other">（另一輪有 {{ payPreview.other }} 張，輪次選錯了？）</template>。
+              </p>
+              <template v-else>
+                <div>
+                  社區幫已繳 <b class="text-emerald-700">{{ payPreview.已繳戶號.length }}</b> 戶、未繳 <b>{{ payPreview.未繳戶號.length }}</b> 戶
+                </div>
+                <div>
+                  → 這次會新標 <b class="text-emerald-700">{{ payPreview.willMark.length }}</b> 戶／{{ payPreview.willMarkCars }} 台<span v-if="payPreview.already.length" class="text-slate-500">；已標過 {{ payPreview.already.length }} 戶</span>
+                </div>
+                <div v-if="payPreview.部分繳.length" class="text-amber-700">⚠ 同戶多張部分未繳（不標，請人工看）：{{ payPreview.部分繳.join('、') }}</div>
+                <div v-if="payPreview.略過.length" class="text-amber-700">
+                  ⚠ 住戶地址對不到戶號 {{ payPreview.略過.length }} 列：{{ payPreview.略過.map((s) => s.帳單編號 + ' ' + s.原因).join('；') }}
+                </div>
+                <div v-if="payPreview.noSeat.length" class="text-amber-700">⚠ 社區幫有帳單、系統沒有配位的戶（帳單開錯或車位已解除？）：{{ payPreview.noSeat.join('、') }}</div>
+                <div v-if="payPreview.noBill.length" class="text-amber-700">⚠ 系統有配位未繳、這份檔沒有帳單的戶（漏開帳單？）：{{ payPreview.noBill.join('、') }}</div>
+                <button
+                  class="mt-1 rounded bg-emerald-600 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-40"
+                  :disabled="saving || !payPreview.willMark.length"
+                  @click="applyPaid"
+                >
+                  標記已繳費（{{ payPreview.willMark.length }} 戶）
+                </button>
+              </template>
+            </div>
+            <p v-if="payMsg" class="mt-2 text-xs text-slate-700">{{ payMsg }}</p>
           </div>
 
           <!-- 未繳費／逾期批次解除：12/11 繳費截止後釋出，第二輪才配得到 -->

@@ -132,6 +132,14 @@ export async function unlockSeat(seatId, plate, { 放棄 = false } = {}) {
   saveOccupied([...next])
 }
 
+// 批次標繳費（管理員，維護頁「匯入社區幫繳費檔」與 scripts/import-paid-from-shequbang.mjs 共用後端 op=pay）：
+//   後端只標該戶已配到位、還沒繳的機車，每台記 繳費來源＝來源字串。已繳費=false 只撤回同一來源標的。
+//   回傳 { 戶數, 台數, 查無戶號:[] }（查無＝社區幫有帳、系統沒有已配位的機車）。
+export async function markPaid(戶號列表, 來源, { 已繳費 = true } = {}) {
+  if (!useSupabase) throw new Error('本機模式不支援批次標繳費')
+  return callAssign({ op: 'pay', 戶號列表, 來源, 已繳費, ...adminAuth() })
+}
+
 // 更正戶號（管理員）：住戶把戶號填錯時改成正確的，整戶的車、志願、車位、繳費一起搬。
 // 新戶號已有登記時後端會拒絕，不做合併。
 export async function renameHousehold(oldId, newId) {

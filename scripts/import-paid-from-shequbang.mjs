@@ -14,39 +14,13 @@
 //   $env:ADMIN_PASSWORD='…'; node scripts/import-paid-from-shequbang.mjs --round 1 --file <匯出.csv> --apply
 //   選項：--category <字串>（蓋過 --round）  --source "社區幫第一輪 2026-12-14"（預設帶今天）  --undo（與 --apply 併用，只撤回這個來源標的）
 import { readFileSync } from 'node:fs'
-import { parseCSVObjects } from '../src/data/csv.js'
 import { decodeBig5 } from './lib/big5.mjs'
-import { householdIdOf, parseBillAddress, roundCategory, stripExcelWrap } from './build-shequbang-import.mjs'
-
-export const UNPAID = '未繳費'
-
-// 匯出列 → { 已繳戶號:[], 未繳戶號:[], 略過:[{列, 原因}] }。純函式，測試用。
-export function paidHouseholdsFrom(rows, { category = roundCategory(1) } = {}) {
-  const paid = new Set()
-  const unpaid = new Set()
-  const skipped = []
-  rows.forEach((r, i) => {
-    const 類別 = String(r.收費類別 ?? '')
-    if (!類別.includes(category)) return // 其他帳單（管理費、汽車清潔費）不看，也不算略過
-    const addr = parseBillAddress(r.住戶地址)
-    const id = addr ? householdIdOf(addr.門牌, addr.樓層) : null
-    if (!id) {
-      skipped.push({ 列: i + 2, 原因: `住戶地址對不到戶號：${r.住戶地址 ?? ''}`, 帳單編號: r.帳單編號 ?? '' })
-      return
-    }
-    const 狀態 = String(r.繳費狀態 ?? '').trim()
-    if (狀態 && 狀態 !== UNPAID) paid.add(id)
-    else unpaid.add(id)
-  })
-  // 同戶多張（多登記一台後補開）只要有一張未繳就不算繳清 → 從已繳移除，留給人判斷。
-  const partial = [...paid].filter((id) => unpaid.has(id))
-  for (const id of partial) paid.delete(id)
-  return { 已繳戶號: [...paid].sort(), 未繳戶號: [...unpaid].sort(), 部分繳: partial.sort(), 略過: skipped }
-}
+// 判斷規則放 src/data/shequbang.js，維護頁「匯入社區幫繳費檔」用同一份。
+import { UNPAID, paidHouseholdsFrom, parseExportText, roundCategory } from '../src/data/shequbang.js'
+export { UNPAID, paidHouseholdsFrom }
 
 export function readExport(path) {
-  const text = stripExcelWrap(decodeBig5(readFileSync(path)))
-  return parseCSVObjects(text)
+  return parseExportText(decodeBig5(readFileSync(path)))
 }
 
 // ── CLI ──

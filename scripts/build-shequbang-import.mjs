@@ -37,20 +37,9 @@ export const TEMPLATE_COLUMNS = [
 export const TEMPLATE_TARGET_COL = '汽/機車清潔費'
 export const TEMPLATE_ITEMS = '#管理費#郵資#汽/機車清潔費#附加費用'
 
-// 社區幫「管理費列表 → 下載檔案」的住戶地址把門牌與樓層合併：'H3-297-6樓' → { 門牌:'#H3-297', 樓層:'6' }。
-//   之後接 householdIdOf() 得戶號。對不上格式回 null（例如空白或未來改版）。
-export function parseBillAddress(addr) {
-  const m = String(addr ?? '')
-    .trim()
-    .match(/^#?([A-Z]+\d+-\d+)-(\d+)樓$/i)
-  if (!m) return null
-  return { 門牌: `#${m[1].toUpperCase()}`, 樓層: m[2] }
-}
-
-// 社區幫下載的 CSV 每格包成 ="值" 防 Excel 吃掉前導 0；當 --fee 門牌來源前先剝掉。
-export function stripExcelWrap(text) {
-  return String(text).replace(/"=""/g, '"').replace(/"""/g, '"')
-}
+// 門牌↔戶號、收費類別、匯出檔剝殼等規則搬到 src/data/shequbang.js（維護頁匯入繳費檔也用），這裡轉出維持舊 import 不壞。
+import { parseBillAddress, stripExcelWrap, householdIdOf, roundCategory } from '../src/data/shequbang.js'
+export { parseBillAddress, stripExcelWrap, householdIdOf, roundCategory }
 
 // ── 物業月結檔欄位（merge 模式；順序即輸出順序）──
 const FEE_COLUMNS = [
@@ -72,35 +61,6 @@ const 門牌欄 = FEE_COLUMNS[0]
 const 樓層欄 = FEE_COLUMNS[1]
 const 之欄 = FEE_COLUMNS[2]
 const 管理費欄 = FEE_COLUMNS[8]
-
-// 門牌＋樓層 → ParkFee 戶號。
-//   #A1-375 + 樓層 2  →  房型 A1、2 樓  →  'A1-2'
-//   #H3-297 + 樓層 6  →  房型 H3、6 樓  →  'H3-6'
-//   #S6-40  + 樓層 1  →  店面 S6、1 樓  →  'S6-1'
-// ⚠️ 2026-11-10 前這裡回的是「棟+樓-房型編號」（A2-1），與住戶實際填的戶號相反，
-//    H3 房型 6 樓的住戶（填 H3-6）會被對到 #H6 的 3 樓。當天查現況名單發現並改正，
-//    使用者確認「H3 是房型、6 是樓層，建商就這樣定」。
-// 1 樓在社區幫整層歸 #S1–#S15 店面門牌；eTag 名冊則寫 E2-01F 這類，兩邊編法不同。
-export function householdIdOf(門牌, 樓層) {
-  const m = String(門牌 || '')
-    .replace(/^#/, '')
-    .match(/^([A-Z]+)(\d+)-(\d+)$/)
-  if (!m) return null
-  // ⚠️ 不能只用 Number.isFinite 擋：Number('') === 0 且為有限值，空白樓層會靜默變成「0 樓」，
-  //    產出 A0-1 這種對不到任何戶的假戶號。樓層必須是 ≥ 1 的整數。
-  const raw = String(樓層 ?? '').trim()
-  if (!/^\d+$/.test(raw)) return null
-  const 樓 = Number(raw)
-  if (樓 < 1) return null
-  return `${m[1]}${Number(m[2])}-${樓}`
-}
-
-// 兩輪帳單用不同收費類別：回查時才分得出這筆繳的是哪一輪，同戶第一輪繳了、第二輪沒繳也不會混。
-//   2026-11-24 經理指定用字「2027年機車清潔費」（西元、無「位」字）；輪次是我們為了回查加的，使用者同日同意。
-//   不給年度時回「機車清潔費第一輪」，回查用「包含」比對，跨年度不用改。
-export function roundCategory(round, 西元年度 = '') {
-  return `${西元年度 ? `${西元年度}年` : ''}機車清潔費第${round === 2 || round === '2' ? '二' : '一'}輪`
-}
 
 // 配位結果中「這輪出過帳」的車號：第二輪結果會帶著第一輪的車位，不排除就重複收費。
 export function billedPlates(resultRows) {
