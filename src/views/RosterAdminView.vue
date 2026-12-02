@@ -23,6 +23,9 @@ const keyword = ref('')
 const onlyProblem = ref(false)
 const showResolved = ref(false) // 只看需聯繫確認時，要不要連已處理的一起列（回頭查用）
 const reviews = ref(new Map()) // `${戶號}|${種類}` → { note, at }（名冊警示已處理，2026-11-17）
+// 繳費篩選（2026-12-02）：''＝全部；paid 已繳／due 有車位待繳／none 機車沒配到位（待第二輪、未中、視同放棄）。
+// 只看機車：自行車不收這筆（社區幫帳單與 assign-seat op=pay 都排除自行車）。一戶任一台機車符合就列出。
+const payFilter = ref('')
 
 // 戶號自然排序：棟別字母 → 房型編號 → 樓層；工作人員等排最後。
 const hidKey = (h) => {
@@ -52,6 +55,7 @@ async function reload() {
 onMounted(reload)
 
 const isBike = (v) => v.車種 === KIND.BIKE
+const payStateOf = (v) => (isBike(v) ? null : v.已繳費 ? 'paid' : v.車位編號 ? 'due' : 'none')
 const plateText = (v) => (isBike(v) ? `自行車 第 ${v.第幾輛} 輛${v.特徵 ? `（${v.特徵}）` : ''}` : v.車號)
 const problemOf = (h) => householdProblem(h.戶號)
 const allMotorSeats = motorSeats()
@@ -74,6 +78,7 @@ const rows = computed(() => {
       return { ...h, problem: problemOf(h), warns, open: warns.filter((w) => !w.review).length, red: warns.some((w) => w.red), test: isTestHousehold(h.戶號) }
     })
     .filter((h) => !onlyProblem.value || h.open || (showResolved.value && h.warns.length))
+    .filter((h) => !payFilter.value || (h.vehicles || []).some((v) => payStateOf(v) === payFilter.value))
     .filter(
       (h) =>
         !k ||
@@ -89,6 +94,8 @@ const stats = computed(() => {
     一般: vs.filter((v) => v.車種 === '一般').length,
     重機: vs.filter((v) => v.車種 === '重機').length,
     自行車: vs.filter(isBike).length,
+    已繳: vs.filter((v) => payStateOf(v) === 'paid').length,
+    待繳: vs.filter((v) => payStateOf(v) === 'due').length,
     有誤: households.value.filter((h) => openWarns(h.戶號).length).length,
     紅: households.value.filter((h) => (warnings.value.get(h.戶號) || []).some((w) => w.red)).length,
     已處理: households.value.filter((h) => (warnings.value.get(h.戶號) || []).length && !openWarns(h.戶號).length).length,
@@ -274,6 +281,7 @@ async function doRename() {
       <span>一般機車 <b>{{ stats.一般 }}</b></span>
       <span>重機 <b>{{ stats.重機 }}</b></span>
       <span>自行車 <b>{{ stats.自行車 }}</b></span>
+      <span v-if="stats.已繳 || stats.待繳">機車已繳 <b class="text-emerald-700">{{ stats.已繳 }}</b>・待繳 <b class="text-amber-700">{{ stats.待繳 }}</b> 台</span>
       <span v-if="stats.紅" class="rounded bg-red-200 px-2 py-0.5 font-medium text-red-900">抽籤前必須處理 {{ stats.紅 }} 戶</span>
       <span v-if="stats.有誤" class="rounded bg-yellow-200 px-2 py-0.5 font-medium text-yellow-900">需聯繫確認 {{ stats.有誤 }} 戶</span>
       <span v-if="stats.已處理" class="rounded bg-emerald-100 px-2 py-0.5 font-medium text-emerald-800">已處理 {{ stats.已處理 }} 戶</span>
@@ -284,6 +292,12 @@ async function doRename() {
         <label v-if="onlyProblem" class="flex cursor-pointer items-center gap-1 text-slate-600">
           <input v-model="showResolved" type="checkbox" /> 含已處理
         </label>
+        <select v-model="payFilter" class="rounded border border-slate-300 px-2 py-1 text-sm text-slate-700">
+          <option value="">繳費：全部</option>
+          <option value="due">待繳費（有車位未繳）</option>
+          <option value="paid">已繳費</option>
+          <option value="none">機車未配到車位</option>
+        </select>
         <input v-model="keyword" type="search" placeholder="搜尋戶號／車號／電話" class="w-52 rounded border border-slate-300 px-2 py-1 text-sm" />
       </span>
     </div>
@@ -329,8 +343,11 @@ async function doRename() {
                   <span v-if="v.身障" class="ml-1 rounded bg-sky-100 px-1 text-xs text-sky-800">身障</span>
                   <span v-if="v.志願小位" class="ml-1 rounded bg-emerald-100 px-1 text-xs text-emerald-800">志願小位</span>
                   <span v-if="v.車位編號" class="ml-1 rounded bg-indigo-100 px-1 text-xs text-indigo-800">
-                    車位 {{ displaySeatIds(v.車位編號) }}{{ v.已繳費 ? '・已繳' : '' }}
+                    車位 {{ displaySeatIds(v.車位編號) }}
                   </span>
+                  <span v-if="payStateOf(v) === 'paid'" class="ml-1 rounded bg-emerald-100 px-1 text-xs text-emerald-800">已繳</span>
+                  <span v-else-if="payStateOf(v) === 'due'" class="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-800">待繳</span>
+                  <span v-else-if="payStateOf(v) === 'none' && v.配位狀態" class="ml-1 text-xs text-slate-400">{{ v.配位狀態 }}</span>
                 </div>
               </td>
               <td class="whitespace-nowrap px-3 py-2 text-xs text-slate-600">
