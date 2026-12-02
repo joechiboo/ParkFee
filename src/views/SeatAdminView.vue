@@ -54,7 +54,8 @@ function onKindChange() {
 
 // 佔用 = 物業鎖定(locked) ∪ 抽籤分配(!locked)。
 // 2026-12-01 第一輪已發佈：抽籤分配的格子視同正式配位，可解除（住戶放棄）、可換位（伍二（十三），每次 100 元）。
-const lotteryCount = computed(() => assignments.value.filter((a) => !a.locked).length)
+const isBikeRow = (a) => a.車種 === '自行車' // 自行車配位只列在清單，不在這頁改（免費、不走繳費釋出）
+const lotteryCount = computed(() => assignments.value.filter((a) => !a.locked && !isBikeRow(a)).length)
 const selectedAssign = computed(() => (selected.value ? assignMap.value.get(String(selected.value.id)) : null))
 const selectedIsLottery = computed(() => !!selectedAssign.value && !selectedAssign.value.locked)
 const selectedHeld = computed(() => !!selectedAssign.value?.車號)
@@ -112,7 +113,7 @@ const unpaid = computed(() => {
   const seen = new Set()
   const out = []
   for (const a of [...assignments.value].sort((x, y) => compareSeatId(x.車位編號, y.車位編號))) {
-    if (!a.車號 || a.已繳費 || seen.has(a.車號)) continue
+    if (!a.車號 || a.已繳費 || isBikeRow(a) || seen.has(a.車號)) continue
     seen.add(a.車號)
     out.push(a)
   }
@@ -358,7 +359,7 @@ function decorate(s) {
         🔒 車號與繳費資料其他住戶查不到；地圖只會顯示哪些車位已被選走。
       </p>
 
-      <div class="mt-3 grid gap-4 lg:grid-cols-[minmax(0,1fr)_300px]">
+      <div class="mt-3 grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         <SeatMap :seats="seats" :decorate="decorate" @seat-click="selectSeat" />
 
         <aside class="space-y-4">
@@ -559,7 +560,7 @@ function decorate(s) {
                 :key="a.車位編號"
                 class="flex items-center justify-between rounded bg-slate-50 px-2 py-1 text-xs"
               >
-                <button class="text-left hover:underline" @click="selectSeat(seats.find((s) => String(s.id) === String(a.車位編號)) || { id: a.車位編號 })">
+                <button class="text-left" :class="isBikeRow(a) ? 'cursor-default' : 'hover:underline'" :disabled="isBikeRow(a)" @click="selectSeat(seats.find((s) => String(s.id) === String(a.車位編號)) || { id: a.車位編號 })">
                   <span class="font-mono font-semibold" :class="a.locked ? 'text-rose-700' : 'text-amber-600'">{{ displaySeatId(a.車位編號) }}</span>
                   <span v-if="String(a.車位編號).startsWith('B')" class="ml-1 rounded bg-sky-100 px-1 text-[10px] text-sky-700">自行車</span>
                   <span v-if="!a.locked" class="ml-1 text-amber-600">抽</span>
@@ -567,7 +568,7 @@ function decorate(s) {
                   <span v-if="a.車號" class="ml-1 font-mono text-slate-400">{{ a.車號 }}</span>
                   <span v-if="a.配位狀態" class="ml-1 text-slate-400">·{{ a.配位狀態 }}</span>
                   <span v-if="a.已繳費" class="ml-1 text-emerald-600" :title="a.繳費來源 || ''">✓繳<template v-if="a.繳費來源">·{{ a.繳費來源 }}</template></span>
-                  <span v-else-if="a.車號" class="ml-1 text-amber-500">未繳</span>
+                  <span v-else-if="a.車號 && !isBikeRow(a)" class="ml-1 text-amber-500">未繳</span>
                 </button>
                 <button v-if="a.locked" class="text-slate-400 hover:text-rose-600" @click="doUnlock(a.車位編號)">✕</button>
               </div>

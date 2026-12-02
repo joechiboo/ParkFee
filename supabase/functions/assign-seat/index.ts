@@ -10,7 +10,7 @@
 //            並記 繳費來源（例「社區幫第一輪 2026-12-11」）與 繳費時間；稽核 pay.batch 只記筆數。
 import { corsHeaders, json, adminClient, verifyAdmin, audit, storedPlate } from '../_shared/http.ts'
 import { normalizeHousehold } from '../_shared/normalize.ts'
-import { holderOf, planAssign, seatIdsOf } from '../_shared/seat-holder.ts'
+import { holderOf, planAssign, seatIdsOf, seatKeysOf } from '../_shared/seat-holder.ts'
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: corsHeaders })
@@ -34,11 +34,10 @@ Deno.serve(async (req) => {
         .not('車位編號', 'is', null)
 
       // 一台車的車位編號可能是「150、151」(重機雙位) → 逐位攤平到 seat→vehicle。
+      // 自行車存的是地面號碼，和機車撞號 → 鍵改成 B017（2026-12-02：自行車 17 曾顯示在機車位 17 上）。
       const bySeat = new Map<string, Record<string, unknown>>()
       for (const v of vs || []) {
-        for (const id of String(v.車位編號).split('、').map((s) => s.trim()).filter(Boolean)) {
-          bySeat.set(id, v)
-        }
+        for (const id of seatKeysOf(v)) bySeat.set(id, v)
       }
 
       const allIds = new Set<string>([...lockedIds, ...bySeat.keys()])
@@ -131,6 +130,7 @@ Deno.serve(async (req) => {
         const { data } = await db
           .from('vehicle')
           .select('車號, 戶號, 車位編號')
+          .neq('車種', '自行車') // 自行車位號碼和機車撞號，不算佔用機車位
           .like('車位編號', `%${id}%`)
         const h = holderOf(data, id)
         return h && h.車號 !== plate ? h : null

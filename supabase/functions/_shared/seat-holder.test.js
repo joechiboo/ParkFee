@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { holderOf, planAssign, seatIdsOf } from './seat-holder.ts'
+import { holderOf, planAssign, seatIdsOf, seatKeysOf } from './seat-holder.ts'
 
 const rows = [
   { 車號: 'A', 戶號: 'A1-1', 車位編號: '150、151' },
@@ -33,4 +33,11 @@ describe('planAssign', () => {
 describe('seatIdsOf', () => {
   it('拆雙位', () => expect(seatIdsOf('150、151')).toEqual(['150', '151']))
   it('空值回空陣列', () => expect(seatIdsOf(null)).toEqual([]))
+})
+
+describe('seatKeysOf（維護頁清單：自行車不可撞到同號機車位）', () => {
+  it('機車維持裸數字', () => expect(seatKeysOf({ 車種: '一般', 車位編號: '17' })).toEqual(['17']))
+  it('重機兩格', () => expect(seatKeysOf({ 車種: '重機', 車位編號: '150、151' })).toEqual(['150', '151']))
+  it('自行車地面號碼 → B017', () => expect(seatKeysOf({ 車種: '自行車', 車位編號: '17' })).toEqual(['B017']))
+  it('自行車已是內部編號也一樣', () => expect(seatKeysOf({ 車種: '自行車', 車位編號: 'B017' })).toEqual(['B017']))
 })

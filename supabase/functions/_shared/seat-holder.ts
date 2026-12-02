@@ -14,6 +14,17 @@ export function seatIdsOf(value: string | null | undefined): string[] {
   return String(value ?? '').split('、').map((s) => s.trim()).filter(Boolean)
 }
 
+// 維護頁清單用的格號鍵。自行車的車位編號存的是地面號碼（17），和機車 1–655 會撞號，
+// 一律轉成系統內部的自行車編號（B017）再當鍵，才不會把自行車顯示到同號的機車位上。
+export function seatKeysOf(v: { 車種?: string | null; 車位編號?: string | null }): string[] {
+  const ids = seatIdsOf(v.車位編號)
+  if (v.車種 !== '自行車') return ids
+  return ids.map((id) => {
+    const n = id.replace(/\D/g, '')
+    return n ? 'B' + n.padStart(3, '0') : id
+  })
+}
+
 type PlanVehicle = { 車種?: string | null; 車位編號?: string | null } | null | undefined
 
 // 這次指派後該車要佔哪些格。重機固定兩格：要帶相鄰格，或是只改狀態、繳費時沿用原本兩格。

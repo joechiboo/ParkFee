@@ -7,7 +7,7 @@ import { isAdmin } from './store/roles.js'
 const router = useRouter()
 const route = useRoute()
 // 選位頁是地圖頁，給更寬版面；其餘頁維持窄版易讀。
-const shellMax = computed(() => (route.name === 'select' ? 'max-w-[1600px]' : route.name === 'roster' ? 'max-w-7xl' : 'max-w-5xl'))
+const shellMax = computed(() => (route.name === 'select' || route.name === 'seat-admin' ? 'max-w-[1600px]' : route.name === 'roster' ? 'max-w-7xl' : 'max-w-5xl'))
 
 // 手機漢堡選單開關；換頁自動收起。
 const menuOpen = ref(false)
