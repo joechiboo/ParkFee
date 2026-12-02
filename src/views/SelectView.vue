@@ -6,12 +6,16 @@ import { sessionHousehold, sessionPlate } from '../store/session.js'
 import { saveWishes as saveWishesRemote, claimSeat as claimSeatRemote } from '../store/db.js'
 import { lockedSeats, refreshLocked } from '../store/locked.js'
 import { feeFor } from '../data/fee.js'
+import { isAdminAccount } from '../store/roles.js'
+import { windowClosedMessage } from '../data/registerWindow.js'
 
 // 全機車位（含 public 旗標）。可選資格（2026-08-16 決議）：
 //   一般戶＝大/小；重機只登記不抽籤，可填希望的起始大位（供事後安排參考，占相鄰兩個大位、不得用無障礙位）；
 //   社宅戶＝僅公益位（10/20 起社宅不登記，公益位改由物業整批鎖定）；無障礙位限身障者、由管理中心指派，地圖上一律不可選。
 const seats = motorSeats()
 const householdId = computed(() => sessionHousehold.value?.戶號 || '')
+// 志願排序截止後（非管理員）：地圖不可點、志願序與小位只顯示不能改，儲存／鎖定按鈕隱藏。後端同樣會拒。
+const closedMsg = computed(() => (isAdminAccount(sessionHousehold.value) ? null : windowClosedMessage('志願排序')))
 
 // 志願序＝純綁登入住戶：來源為登入時後端帶回的 車位志願（sessionHousehold）；未登入時為記憶體試排。
 // 不寫任何裝置儲存 → 同台電腦換住戶/登出即歸零，不會看到上一位的志願。點選順序即志願序。
@@ -64,7 +68,7 @@ const smallMode = ref(false)
 watch(
   [smallEligible, heldSmall],
   () => {
-    smallMode.value = smallEligible.value && !firstLockedElsewhere.value && (!!heldSmall.value || !!firstCar.value?.志願小位)
+    smallMode.value = !closedMsg.value && smallEligible.value && !firstLockedElsewhere.value && (!!heldSmall.value || !!firstCar.value?.志願小位)
   },
   { immediate: true },
 )
@@ -75,6 +79,7 @@ const claimErr = ref('')
 const isHeld = (id) => !!heldSmall.value && String(id) === heldSmall.value
 const smallSelectable = (s) => s.type === '小' && !s.public && (isHeld(s.id) || !isOccupied(s.id))
 async function doClaim(op) {
+  if (closedMsg.value) return
   claimErr.value = ''
   claimMsg.value = ''
   const seat = op === 'claim' ? pendingSmall.value : ''
@@ -95,6 +100,7 @@ async function doClaim(op) {
 }
 
 const selectable = (s) => {
+  if (closedMsg.value) return false
   if (smallMode.value) return smallSelectable(s)
   if (isOccupied(s.id)) return false
   if (isStaff.value) return !s.public && s.type !== '無障礙'
@@ -136,6 +142,7 @@ const saving = ref(false)
 const saveErr = ref('')
 async function submit() {
   saveErr.value = ''
+  if (closedMsg.value) return
   if (!householdId.value) {
     saveErr.value = '請先登入再儲存志願'
     return
@@ -216,7 +223,11 @@ function decorate(s) {
       <RouterLink to="/me" class="text-sm text-slate-500 hover:underline">← 回我的登記</RouterLink>
     </div>
 
-    <p class="mt-1 text-sm text-slate-500">
+    <p v-if="closedMsg" class="mt-2 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+      <b>{{ closedMsg }}</b>。<template v-if="householdId">以下是戶號 <b>{{ householdId }}</b> 儲存的志願序，僅供查看、不能修改。</template>
+      <template v-else>已登記的住戶請<RouterLink to="/me" class="underline">登入</RouterLink>查看自己的志願序。</template>
+    </p>
+    <p v-else class="mt-1 text-sm text-slate-500">
       在地圖上<b>依想要的順序</b>點選車位（點選順序＝志願 1、2、3…）；抽出順序號後，系統依序分發你「志願中仍剩的最高志願」。
       <span v-if="householdId">目前戶號 <b>{{ householdId }}</b>。</span>
       <span v-if="isStaff" class="text-amber-700">
@@ -236,7 +247,7 @@ function decorate(s) {
           <div class="flex items-center justify-between">
             <div class="font-semibold">志願小位 <span class="text-xs font-normal text-slate-400">免抽籤・先選先得</span></div>
             <button
-              v-if="!firstLockedElsewhere"
+              v-if="!firstLockedElsewhere && !closedMsg"
               class="text-xs text-slate-500 hover:underline"
               @click="smallMode = !smallMode; pendingSmall = ''; claimMsg = ''; claimErr = ''"
             >
@@ -246,6 +257,11 @@ function decorate(s) {
 
           <p v-if="firstLockedElsewhere" class="mt-2 text-xs text-slate-500">
             第 1 輛已有車位 <b class="font-mono">{{ firstCar.車位編號 }}</b>（{{ firstCar.配位狀態 }}），如需變更請洽管理中心。
+          </p>
+          <p v-else-if="closedMsg" class="mt-2 text-xs text-slate-500">
+            <span v-if="heldSmall">您已選定小位 <b class="font-mono">{{ heldSmall }}</b><span v-if="firstCar.已繳費">・已繳費確認</span>。</span>
+            <span v-else>志願小位選定已截止。</span>
+            如需變更請洽管理中心。
           </p>
           <template v-else-if="smallMode">
             <div v-if="heldSmall" class="mt-2 rounded bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
@@ -279,23 +295,24 @@ function decorate(s) {
 
         <div class="flex items-center justify-between">
           <div class="font-semibold">車位志願序 <span class="text-slate-400">({{ wishes.length }})</span></div>
-          <button v-if="wishes.length" class="text-xs text-slate-500 hover:underline" @click="clearAll">清除全部</button>
+          <button v-if="wishes.length && !closedMsg" class="text-xs text-slate-500 hover:underline" @click="clearAll">清除全部</button>
         </div>
 
         <ol v-if="wishes.length" class="mt-3 space-y-1.5">
           <li v-for="(id, i) in wishes" :key="id" class="flex items-center gap-2 text-sm">
             <span class="flex h-5 w-5 flex-none items-center justify-center rounded-full bg-rose-500 text-xs font-bold text-white">{{ i + 1 }}</span>
             <span class="font-mono">{{ seatLabel(id) }}</span>
-            <button class="ml-auto text-slate-400 hover:text-rose-600" @click="removeAt(i)">✕</button>
+            <button v-if="!closedMsg" class="ml-auto text-slate-400 hover:text-rose-600" @click="removeAt(i)">✕</button>
           </li>
         </ol>
-        <p v-else class="mt-3 text-sm text-slate-400">尚未選擇。點地圖上的車位開始排志願。</p>
+        <p v-else class="mt-3 text-sm text-slate-400">{{ closedMsg ? '沒有儲存志願序。' : '尚未選擇。點地圖上的車位開始排志願。' }}</p>
 
         <label class="mt-4 flex items-start gap-2 text-xs text-slate-600">
-          <input v-model="computerPick" type="checkbox" class="mt-0.5 h-4 w-4" />
+          <input v-model="computerPick" :disabled="!!closedMsg" type="checkbox" class="mt-0.5 h-4 w-4" />
           <span><b>電腦選號</b>：志願全落選時，改由電腦自動配<b>本棟、靠電梯</b>的剩餘車位（可重現）；不勾＝進候補、等物業處理。</span>
         </label>
 
+        <template v-if="!closedMsg">
         <button
           v-if="householdId"
           class="mt-3 w-full rounded bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50"
@@ -313,6 +330,7 @@ function decorate(s) {
         </RouterLink>
         <p v-if="saved" class="mt-2 text-center text-sm text-emerald-600">✓ 已儲存（戶號 {{ householdId }}）</p>
         <p v-if="saveErr" class="mt-2 text-center text-sm text-rose-600">{{ saveErr }}</p>
+        </template>
 
         <div class="mt-4 border-t border-slate-100 pt-3 text-xs text-slate-500">
           <div class="mb-1 font-medium text-slate-600">可選</div>
@@ -342,7 +360,7 @@ function decorate(s) {
       </aside>
     </div>
 
-    <p class="mt-3 text-xs text-slate-400">
+    <p v-if="!closedMsg" class="mt-3 text-xs text-slate-400">
       登入後按「儲存志願序」才會儲存；未登入只能試排。志願不限數量、多填越不易落空。
       志願小位（限第 1 輛一般機車）改為在本頁<b>直接選定一格並鎖定</b>，免抽籤；無障礙位限持有身心障礙者專用機車之住戶申請，由管理中心核驗證明後指派；<b>未核驗者照一般抽籤</b>，申請者請仍排志願。
     </p>

@@ -10,6 +10,7 @@ import { sessionHousehold, sessionPlate, adminAuth } from '../store/session.js'
 import { isAdminAccount } from '../store/roles.js'
 import { KIND } from '../map/seat-id.js'
 import HouseholdInput from '../components/HouseholdInput.vue'
+import { windowClosedMessage } from '../data/registerWindow.js'
 
 const router = useRouter()
 
@@ -35,6 +36,8 @@ const bikeSession = computed(() => isEdit.value && !adminEdit.value && !authPlat
 const adminEdit = ref(false)
 // 管理員帳號在櫃台補登紙本：一律新登記、帶管理密碼（截止後仍可補登），送出後不切換登入身分。
 const counterMode = computed(() => isAdminAccount(sessionHousehold.value))
+// 登記截止後（住戶）：沒登入只顯示截止說明；已登入顯示自己的登記資料、全部唯讀。管理員不受限。
+const closedMsg = computed(() => (counterMode.value || adminEdit.value ? null : windowClosedMessage('登記')))
 
 // 編輯模式：從 MeView 帶進來的 editTarget，或（直接點「登記」時）已登入的 sessionHousehold。
 onMounted(() => {
@@ -93,6 +96,7 @@ const submitting = ref(false)
 
 async function submit() {
   error.value = ''
+  if (closedMsg.value) return // 唯讀：按鈕已藏，這裡再擋一次（後端也會拒）
   form.戶號 = normalizeHousehold(form.戶號)
   // 工作人員戶號一律「員工-<姓名>」；前綴由系統補，櫃檯只需打姓名。
   if (form.工作人員 && form.戶號 && !isStaffHousehold(form.戶號)) {
@@ -153,7 +157,7 @@ async function submit() {
 
 <template>
   <section class="mx-auto max-w-2xl">
-    <h1 class="text-2xl font-bold">{{ adminEdit ? `代改登記：${form.戶號}` : isEdit ? '編輯登記' : '車位登記（機車／自行車）' }}</h1>
+    <h1 class="text-2xl font-bold">{{ adminEdit ? `代改登記：${form.戶號}` : isEdit ? (closedMsg ? '我的登記資料' : '編輯登記') : '車位登記（機車／自行車）' }}</h1>
     <p class="mt-1 text-sm text-slate-500">
       登記期間 11/15 00:00 至 11/30 23:59。<span v-if="counterMode">目前為櫃台補登，截止後仍可登打期間內收件的紙本。</span>
     </p>
@@ -215,9 +219,20 @@ async function submit() {
       </div>
     </div>
 
-    <!-- 表單 -->
-    <form v-else class="mt-4 space-y-5" @submit.prevent="submit">
-      <p class="text-sm text-slate-500">
+    <!-- 截止後、未登入：沒有登記資料可看，只顯示截止說明 -->
+    <div v-else-if="closedMsg && !isEdit" class="mt-4 rounded-lg border border-amber-300 bg-amber-50 p-5 text-sm text-amber-900">
+      <div class="font-semibold">{{ closedMsg }}</div>
+      <p class="mt-1">已登記的住戶可以登入查看登記資料與抽籤結果。</p>
+      <RouterLink to="/me" class="mt-3 inline-block rounded bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700">登入查看 →</RouterLink>
+    </div>
+
+    <!-- 表單（截止後已登入＝唯讀：fieldset disabled 鎖住所有欄位，增刪與送出按鈕隱藏） -->
+    <form v-else class="mt-4" @submit.prevent="submit">
+     <p v-if="closedMsg" class="mb-5 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+       <b>{{ closedMsg }}</b>。以下是您的登記資料，僅供查看、不能修改。
+     </p>
+     <fieldset :disabled="!!closedMsg" class="space-y-5">
+      <p v-if="!closedMsg" class="text-sm text-slate-500">
         一戶限登記一次，請一次填齊所有機車與自行車。證件查驗於<b>繳費簽約時</b>辦理，出示<b>身分證明文件及行照（或車牌照片）</b>。本系統不蒐集身分證號。
       </p>
 
@@ -260,7 +275,7 @@ async function submit() {
       <div class="space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
           <span class="text-sm font-medium text-slate-700">車輛（機車第 1 台為保障一位的主車）</span>
-          <div class="flex gap-2">
+          <div v-if="!closedMsg" class="flex gap-2">
             <button type="button" class="rounded border border-slate-300 px-2 py-1 text-xs hover:bg-slate-100" @click="addVehicle()">
               + 機車
             </button>
@@ -273,7 +288,7 @@ async function submit() {
         <div v-for="(v, i) in form.vehicles" :key="i" class="rounded-lg border border-slate-200 bg-white p-3">
           <div class="flex items-center justify-between">
             <span class="text-xs font-semibold text-slate-500">第 {{ i + 1 }} 台</span>
-            <button v-if="form.vehicles.length > 1" type="button" class="text-xs text-rose-600 hover:underline" @click="removeVehicle(i)">
+            <button v-if="form.vehicles.length > 1 && !closedMsg" type="button" class="text-xs text-rose-600 hover:underline" @click="removeVehicle(i)">
               移除
             </button>
           </div>
@@ -324,15 +339,28 @@ async function submit() {
           需要異動時請洽管理中心臨櫃辦理。
         </p>
       </div>
+     </fieldset>
 
-      <p v-if="error" class="rounded bg-rose-50 px-3 py-2 text-sm text-rose-700">{{ error }}</p>
+      <p v-if="error" class="mt-5 rounded bg-rose-50 px-3 py-2 text-sm text-rose-700">{{ error }}</p>
 
-      <div class="flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
-        <button type="submit" :disabled="submitting" class="rounded bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50">
-          {{ submitting ? '處理中…' : (isEdit ? '更新登記' : '送出登記') }}
-        </button>
-        <RouterLink to="/me" class="text-center text-sm text-slate-500 hover:underline sm:text-left">已登記過？登入查看 →</RouterLink>
+      <div class="mt-5 flex flex-col items-stretch gap-3 sm:flex-row sm:items-center">
+        <RouterLink v-if="closedMsg" to="/me" class="rounded bg-slate-900 px-4 py-2.5 text-center text-sm font-medium text-white hover:bg-slate-700">← 回我的登記</RouterLink>
+        <template v-else>
+          <button type="submit" :disabled="submitting" class="rounded bg-slate-900 px-4 py-2.5 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-50">
+            {{ submitting ? '處理中…' : (isEdit ? '更新登記' : '送出登記') }}
+          </button>
+          <RouterLink to="/me" class="text-center text-sm text-slate-500 hover:underline sm:text-left">已登記過？登入查看 →</RouterLink>
+        </template>
       </div>
     </form>
   </section>
 </template>
+
+<style scoped>
+/* 截止後唯讀：fieldset disabled 已鎖住欄位，這裡讓所有欄位看起來也是不能改的灰底 */
+fieldset:disabled :is(input, select) {
+  background-color: #f1f5f9;
+  color: #475569;
+  cursor: not-allowed;
+}
+</style>

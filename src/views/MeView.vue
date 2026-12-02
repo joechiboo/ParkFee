@@ -11,6 +11,10 @@ import { feeFor } from '../data/fee.js'
 import { formatDeadline } from '../data/deadline.js'
 import { displaySeatIds } from '../map/seat-id.js'
 import { displayVehicleLabel } from '../data/vehicle.js'
+import { windowClosedMessage } from '../data/registerWindow.js'
+
+// 登記截止後，編輯／選位入口改成「查看」（兩頁截止後都是唯讀）。
+const closed = !!windowClosedMessage('登記')
 
 // 抽籤結果是否已公布（任一車有配位狀態）。
 const hasResult = computed(() => (household.value?.vehicles || []).some((v) => v.配位狀態))
@@ -126,10 +130,10 @@ function logout() {
 
       <div v-if="!isAdminAccount(household)" class="flex flex-wrap gap-3">
         <button class="rounded bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-700" @click="startEdit">
-          ✏ 編輯登記（新增 / 移除機車）
+          {{ closed ? '📄 查看登記資料' : '✏ 編輯登記（新增 / 移除機車）' }}
         </button>
         <RouterLink to="/select" class="rounded border border-emerald-500 px-4 py-2 text-sm font-medium text-emerald-700 hover:bg-emerald-50">
-          🗺️ 選車位志願序
+          {{ closed ? '🗺️ 查看車位志願序' : '🗺️ 選車位志願序' }}
         </RouterLink>
       </div>
 
