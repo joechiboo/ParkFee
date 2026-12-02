@@ -316,14 +316,24 @@ function typeStroke(s) {
   if (s.type === '小') return '#6d28d9'
   return '#64748b'
 }
+const LEGEND = [
+  { fill: '#ef4444', stroke: '#b91c1c', text: '已配給住戶（抽籤分配、志願小位、指派）' },
+  { fill: '#1e293b', stroke: '#000', text: '鎖定不可配（動線、維修、保留）' },
+  { fill: '#1e293b', stroke: '#ca8a04', thick: true, text: '公益位（已鎖定）' },
+  { fill: 'rgba(245,158,11,.45)', stroke: '#d97706', text: '空的大位' },
+  { fill: 'rgba(139,92,246,.6)', stroke: '#6d28d9', text: '空的小位' },
+  { fill: 'rgba(148,163,184,.4)', stroke: '#64748b', text: '空的無障礙位' },
+]
 function decorate(s) {
   const a = assignMap.value.get(String(s.id))
-  const isLk = a?.locked // 物業鎖定（紅，可解除）
-  const isLot = a && !a.locked // 抽籤分配（琥珀）
+  // 2026-12-02 配色：紅＝已配給住戶（有車：抽籤分配、志願小位、指派）；黑＝鎖定不可配（沒掛車：動線、維修、公益、保留）。
+  // 公益位鎖定後是黑底，仍留金色粗框辨識。
+  const isHeld = !!a?.車號
+  const isLk = !!a && !isHeld
   const sel = selected.value && String(selected.value.id) === String(s.id)
   return {
-    fill: isLk ? '#ef4444' : isLot ? '#f59e0b' : typeFill(s),
-    stroke: sel ? '#2563eb' : isLk ? '#b91c1c' : isLot ? '#b45309' : typeStroke(s),
+    fill: isHeld ? '#ef4444' : isLk ? '#1e293b' : typeFill(s),
+    stroke: sel ? '#2563eb' : s.public ? '#ca8a04' : isHeld ? '#b91c1c' : isLk ? '#000' : typeStroke(s),
     strokeWidth: sel ? 2.6 : s.public ? 2.4 : 0.8,
     r: s.type === '小' ? 6 : 7,
     fontSize: s.type === '小' ? 5 : 5.5,
@@ -350,7 +360,7 @@ function decorate(s) {
       <p class="mt-1 text-sm text-slate-500">
         點車位 → 右側填<b>車號/類型/繳費</b> → <b>指派（鎖定）</b>。指派者<b>不進抽籤、選位頁不可選</b>。
         抽籤前用來確定<b>志願小位／無障礙</b>（先繳費）與<b>保留位</b>；重機不抽籤，事後在這裡指派<b>相鄰兩個大位</b>。
-        目前鎖定 <b class="text-rose-600">{{ lockedIds.length }}</b> 格<span v-if="lotteryCount"> · 抽籤已分 <b class="text-amber-600">{{ lotteryCount }}</b> 格（琥珀）</span>。
+        目前鎖定 <b>{{ lockedIds.length }}</b> 格<span v-if="lotteryCount"> · 抽籤已分 <b class="text-rose-600">{{ lotteryCount }}</b> 格</span>。
         住戶要<b>換位</b>：點他現在的車位 → 下方「換位」填新車位（每次 100 元，先收費）。
         <span v-if="saving" class="text-slate-400">· 處理中…</span>
         <span v-if="err" class="text-rose-600">· {{ err }}</span>
@@ -358,6 +368,13 @@ function decorate(s) {
       <p class="mt-1 text-xs text-slate-400">
         🔒 車號與繳費資料其他住戶查不到；地圖只會顯示哪些車位已被選走。
       </p>
+
+      <div class="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
+        <span class="font-medium">圖例</span>
+        <span v-for="l in LEGEND" :key="l.text" class="inline-flex items-center gap-1">
+          <span class="inline-block size-3 rounded-full border" :style="{ background: l.fill, borderColor: l.stroke, borderWidth: l.thick ? '2px' : '1px' }"></span>{{ l.text }}
+        </span>
+      </div>
 
       <div class="mt-3 grid gap-4 lg:grid-cols-[minmax(0,1fr)_380px]">
         <SeatMap :seats="seats" :decorate="decorate" @seat-click="selectSeat" />
@@ -374,11 +391,11 @@ function decorate(s) {
                 </div>
                 <span
                   v-if="isLocked(selected.id)"
-                  class="rounded bg-rose-100 px-2 py-0.5 text-xs text-rose-700"
+                  class="rounded bg-slate-800 px-2 py-0.5 text-xs text-white"
                 >已鎖定</span>
                 <span
                   v-else-if="selectedIsLottery"
-                  class="rounded bg-amber-100 px-2 py-0.5 text-xs text-amber-700"
+                  class="rounded bg-rose-100 px-2 py-0.5 text-xs text-rose-700"
                 >抽籤已分</span>
               </div>
 
@@ -561,9 +578,9 @@ function decorate(s) {
                 class="flex items-center justify-between rounded bg-slate-50 px-2 py-1 text-xs"
               >
                 <button class="text-left" :class="isBikeRow(a) ? 'cursor-default' : 'hover:underline'" :disabled="isBikeRow(a)" @click="selectSeat(seats.find((s) => String(s.id) === String(a.車位編號)) || { id: a.車位編號 })">
-                  <span class="font-mono font-semibold" :class="a.locked ? 'text-rose-700' : 'text-amber-600'">{{ displaySeatId(a.車位編號) }}</span>
+                  <span class="font-mono font-semibold" :class="a.車號 ? 'text-rose-600' : 'text-slate-900'">{{ displaySeatId(a.車位編號) }}</span>
                   <span v-if="String(a.車位編號).startsWith('B')" class="ml-1 rounded bg-sky-100 px-1 text-[10px] text-sky-700">自行車</span>
-                  <span v-if="!a.locked" class="ml-1 text-amber-600">抽</span>
+                  <span v-if="!a.locked" class="ml-1 text-rose-600">抽</span>
                   <span v-if="a.戶號" class="ml-1 text-slate-600">{{ a.戶號 }}</span>
                   <span v-if="a.車號" class="ml-1 font-mono text-slate-400">{{ a.車號 }}</span>
                   <span v-if="a.配位狀態" class="ml-1 text-slate-400">·{{ a.配位狀態 }}</span>
