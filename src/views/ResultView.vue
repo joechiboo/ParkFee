@@ -18,6 +18,7 @@ const vehicles = computed(() => household.value?.vehicles || [])
 // 狀態鍵（純函式，見 data/vehicleStatus.js）→ 顯示用 label/底色。
 const CLS = {
   paid: 'bg-emerald-50 text-emerald-700',
+  free: 'bg-emerald-50 text-emerald-700',
   pending: 'bg-amber-50 text-amber-700',
   arranging: 'bg-sky-50 text-sky-700',
   waitlist: 'bg-rose-50 text-rose-600',
@@ -25,6 +26,7 @@ const CLS = {
 }
 function labelOf(key, v) {
   if (key === 'paid') return '✅ 已繳費確認'
+  if (key === 'free') return '✅ 已配位'
   if (key === 'pending') return '⚠️ 待繳費'
   if (key === 'arranging') return v.配位狀態 === NEXT_STAGE_STATUS ? '⏳ 待第二輪（12/15）' : '⏳ 重機待安排'
   if (key === 'waitlist') return '❌ ' + v.配位狀態
@@ -80,6 +82,7 @@ const hasPending = computed(() => rows.value.some((r) => r.s.key === 'pending'))
               </td>
               <td class="px-3 py-2 text-slate-600">
                 <template v-if="s.key === 'paid'">已繳清</template>
+                <template v-else-if="s.key === 'free'">自行車免費，不用繳費</template>
                 <template v-else-if="s.key === 'pending'">{{ feeFor(v.車種) }} 元<span v-if="v.簽約期限"> · 請於 {{ formatDeadline(v.簽約期限) }}繳費</span></template>
                 <template v-else>—</template>
               </td>
@@ -100,7 +103,7 @@ const hasPending = computed(() => rows.value.some((r) => r.s.key === 'pending'))
       <h2 class="font-semibold text-slate-700">📋 結果與繳費流程說明</h2>
       <ul class="mt-2 list-disc space-y-1 pl-5">
         <li><b>配位結果</b>含：車號 / 車位編號 / 類型 / 應繳金額 / 簽約期限 / 狀態。</li>
-        <li><b>費用</b>：一般機車位 1,200 元/年、重機位 3,600 元/年。</li>
+        <li><b>費用</b>：一般機車位 1,200 元/年、重機位 3,600 元/年；自行車位免費。</li>
         <li>
           <b>狀態流程</b>：
           <span class="text-slate-500">已登記·待配位</span> →

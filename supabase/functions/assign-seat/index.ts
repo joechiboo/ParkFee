@@ -30,7 +30,7 @@ Deno.serve(async (req) => {
 
       const { data: vs } = await db
         .from('vehicle')
-        .select('車號, 戶號, 車種, 車位編號, 配位狀態, 已繳費, 繳費來源, 簽約期限')
+        .select('車號, 戶號, 車種, 特徵, 車位編號, 配位狀態, 已繳費, 繳費來源, 簽約期限')
         .not('車位編號', 'is', null)
 
       // 一台車的車位編號可能是「150、151」(重機雙位) → 逐位攤平到 seat→vehicle。
@@ -48,6 +48,7 @@ Deno.serve(async (req) => {
           戶號: v?.戶號 ?? null,
           車號: v?.車號 ?? null,
           車種: v?.車種 ?? null,
+          特徵: v?.特徵 ?? null, // 自行車沒有車牌，維護頁靠特徵認車
           配位狀態: v?.配位狀態 ?? null,
           已繳費: v?.已繳費 ?? false,
           繳費來源: v?.繳費來源 ?? null, // 櫃台指派／社區幫 <日期>（批次）
