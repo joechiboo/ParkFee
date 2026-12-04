@@ -35,7 +35,7 @@
    - 建議：自行車有車位就顯示「已配位（免費）」之類、不出期限與黃色提醒；`vehicleStatus.test.js` 補自行車案例。
    - 後台不受影響（已查）：維護頁批次解除未繳、名冊頁「待繳費」篩選、社區幫出帳都已排除自行車，12/14 不會把自行車位收回。資料庫自行車的簽約期限也是 12/11，只影響畫面。
 
-4. [ ] **使用書簽約日期進系統**（12/4 秘書提、使用者定：手動＋匯入，機車、自行車都要簽，一台車一筆）。程式已寫好、**還沒上線**，照順序：
+4. [ ] **使用書簽約日期進系統**（12/4 秘書提、使用者定：手動＋匯入，機車、自行車都要簽，一台車一筆）。✅ 12/4 已上線（migration 0020 使用者已套、七支函式已部署、前端已 push；未帶管理員憑證打 op=sign 回 403）。**剩第 3 步名冊頁實測（使用者）與講義**。當時的上線順序：
    1. 使用者套 migration：`npx supabase db query --linked -f supabase/migrations/0020_sign_date.sql`（vehicle 加 `簽約日期`；`app_update_household` 補這一欄，否則代改一次就清空）。
    2. Claude 部署 `rename-household`（新 op=sign）、`assign-seat`（解除車位時清簽約日期）、`login`／`register`／`update-household`／`save-wishes`／`claim-seat` 等用到 `fetchHousehold` 的函式（多回傳簽約日期），再 push 前端。**沒套 migration 就部署，`fetchHousehold` 會撈不到車輛、住戶登入壞掉**。
    3. 名冊頁實測：點「未簽」填日期、取消；匯出 → 填「簽約日期」欄 → 匯入（.xlsx 與 CSV 各一次）；篩「機車已繳費、未簽使用書」。
