@@ -2,12 +2,12 @@
 // 物業：車位指派／鎖定維護。抽籤前用來確定「保留．志願小位．無障礙」並登打繳費。
 // 安全分流：車位 id → locked_seat（公開，選位/抽籤排除）；戶號/車號/繳費 → vehicle（RLS deny-all）。
 // 點地圖車位 → 右側表單填車號/類型/繳費 → 指派（鎖定）；已鎖定者可解除。
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch, onMounted } from 'vue'
 import SeatMap from '../components/SeatMap.vue'
 import { motorSeats, bikeSeats } from '../map/seats.js'
 import { heavyPartners } from '../map/heavy-pair.js'
 import { KIND, compareSeatId, displaySeatId, normalizeSeatInput } from '../map/seat-id.js'
-import { lockedSeats, refreshLocked, listAssignments, assignSeat, unlockSeat, batchLock, markPaid, AssignNeedsConfirm } from '../store/locked.js'
+import { lockedSeats, refreshLocked, listAssignments, assignSeat, unlockSeat, batchLock, markPaid, signVehicles, AssignNeedsConfirm } from '../store/locked.js'
 import { paidHouseholdsFrom, parseExportText, roundCategory } from '../data/shequbang.js'
 import { sessionHousehold } from '../store/session.js'
 import { isAdmin } from '../store/roles.js'
@@ -33,7 +33,17 @@ const assignMap = computed(() => {
 })
 
 const selected = ref(null) // 目前點選的車位物件
-const form = ref({ 車號: '', 車種: '一般', 配對車位: '', 配位狀態: '', 已繳費: false })
+// 簽約日期：使用書簽約日（''＝未簽）。跟已繳費一樣按「更新指派」才寫入；名冊頁也能改（同一個欄位）。
+const form = ref({ 車號: '', 車種: '一般', 配對車位: '', 配位狀態: '', 已繳費: false, 簽約日期: '' })
+const todayYmd = () => new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10)
+const signDay = (d) => {
+  const m = String(d || '').match(/^\d{4}-(\d{2})-(\d{2})/)
+  return m ? `${+m[1]}/${+m[2]}` : ''
+}
+const formSigned = computed({
+  get: () => !!form.value.簽約日期,
+  set: (on) => (form.value.簽約日期 = on ? form.value.簽約日期 || todayYmd() : ''),
+})
 
 // 重機占相鄰兩個大位：候選＝主格實體相鄰的大位，且沒鎖、沒人佔（同一台車原本的格除外）。
 const isHeavyForm = computed(() => form.value.車種 === '重機')
@@ -66,6 +76,15 @@ const selectedAssign = computed(() => (selected.value ? assignMap.value.get(Stri
 const selectedIsLottery = computed(() => !!selectedAssign.value && !selectedAssign.value.locked)
 const selectedHeld = computed(() => !!selectedAssign.value?.車號)
 const selectedIsBike = computed(() => isBikeSeat(selected.value))
+// 把這格改指派給另一台車時，原持有人的簽約日期不能跟著帶給新車 → 車號一改就清掉（要標再自己勾）。
+const plateKeyOf = (x) => String(x ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '')
+watch(
+  () => form.value.車號,
+  (now) => {
+    const held = selectedAssign.value?.車號
+    if (held && plateKeyOf(now) !== plateKeyOf(held)) form.value.簽約日期 = ''
+  },
+)
 // 自行車沒有車牌，車號是內部鍵「自行車-<戶號>-<序>」→ 顯示成「第 N 輛（特徵）」。
 function bikeLabel(a) {
   const n = String(a?.車號 ?? '').split('-').pop()
@@ -344,6 +363,7 @@ function selectSeat(s) {
     配對車位: other ? String(other.車位編號) : '',
     配位狀態: a?.配位狀態 || defaultStatus(s),
     已繳費: !!a?.已繳費,
+    簽約日期: a?.簽約日期 ? String(a.簽約日期).slice(0, 10) : '',
   }
 }
 
@@ -363,6 +383,13 @@ async function doAssign(強制 = false) {
       ...(強制 ? { 強制: true } : {}),
     })
     await reloadAssignments()
+    // 使用書簽約日期：指派寫完後，跟資料庫現況不同才另外寫（車號用資料庫實際存的那個）。
+    const held = assignMap.value.get(String(selected.value.id))
+    const want = form.value.簽約日期 || ''
+    if (held?.車號 && String(held.簽約日期 || '').slice(0, 10) !== want) {
+      await signVehicles([{ 車號: held.車號, 簽約日期: want || null }], '維護頁')
+      await reloadAssignments()
+    }
     selected.value = null
   } catch (e) {
     if (e instanceof AssignNeedsConfirm) {
@@ -511,6 +538,9 @@ function decorate(s) {
               <div v-if="selectedHeld" class="mt-2 rounded border border-slate-200 bg-slate-50 px-2 py-1.5 text-sm">
                 <div><b>{{ selectedAssign.戶號 }}</b> · {{ bikeLabel(selectedAssign) }} · {{ selectedAssign.配位狀態 || '分配' }}</div>
                 <div class="text-xs text-emerald-700">自行車免費，不用繳費</div>
+                <div class="text-xs" :class="selectedAssign.簽約日期 ? 'text-teal-700' : 'text-slate-500'">
+                  使用書{{ selectedAssign.簽約日期 ? `已簽（${signDay(selectedAssign.簽約日期)}）` : '未簽' }}（要改請到名冊頁）
+                </div>
               </div>
               <p v-else-if="selected.public" class="mt-2 text-xs text-slate-500">公益位（114–118），由社宅單位自行安排。</p>
               <p class="mt-3 text-xs text-slate-400">
@@ -538,6 +568,9 @@ function decorate(s) {
                 <div class="text-xs" :class="selectedAssign.已繳費 ? 'text-emerald-700' : 'text-amber-700'">
                   {{ selectedAssign.已繳費 ? `已繳費${selectedAssign.繳費來源 ? '（' + selectedAssign.繳費來源 + '）' : ''}` : '未繳費' }}
                   <span v-if="selectedAssign.簽約期限" class="text-slate-500"> · 期限 {{ selectedAssign.簽約期限 }}</span>
+                </div>
+                <div class="text-xs" :class="selectedAssign.簽約日期 ? 'text-teal-700' : 'text-slate-500'">
+                  使用書{{ selectedAssign.簽約日期 ? `已簽（${signDay(selectedAssign.簽約日期)}）` : '未簽' }}
                 </div>
               </div>
 
@@ -576,6 +609,11 @@ function decorate(s) {
               <label class="mt-3 flex items-center gap-2 text-sm text-slate-700">
                 <input v-model="form.已繳費" type="checkbox" class="size-4" />
                 已繳費
+              </label>
+              <label class="mt-2 flex flex-wrap items-center gap-2 text-sm text-slate-700" :class="form.車號.trim() ? '' : 'opacity-40'">
+                <input v-model="formSigned" type="checkbox" class="size-4" :disabled="!form.車號.trim()" />
+                已簽使用書
+                <input v-if="formSigned" v-model="form.簽約日期" type="date" class="rounded border border-slate-300 px-1.5 py-0.5 text-xs" />
               </label>
 
               <p v-if="selected.public" class="mt-2 rounded border border-amber-300 bg-amber-50 px-2 py-1 text-xs text-amber-800">
@@ -762,6 +800,7 @@ function decorate(s) {
                   <span v-if="a.配位狀態" class="ml-1 text-slate-400">·{{ a.配位狀態 }}</span>
                   <span v-if="a.已繳費" class="ml-1 text-emerald-600" :title="a.繳費來源 || ''">✓繳<template v-if="a.繳費來源">·{{ a.繳費來源 }}</template></span>
                   <span v-else-if="a.車號 && !isBikeRow(a)" class="ml-1 text-amber-500">未繳</span>
+                  <span v-if="a.簽約日期" class="ml-1 text-teal-600">✓簽 {{ signDay(a.簽約日期) }}</span>
                 </button>
                 <button v-if="a.locked" class="text-slate-400 hover:text-rose-600" @click="doUnlock(a.車位編號)">✕</button>
               </div>
