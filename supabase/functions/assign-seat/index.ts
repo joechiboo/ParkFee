@@ -236,7 +236,7 @@ Deno.serve(async (req) => {
         await db
           .from('vehicle')
           // 放棄＝逾期未繳：留下狀態，第二輪才不會把這台當成沒配到而重新抽到。
-          .update({ 車位編號: null, 車位類型: null, 配位狀態: 放棄 ? '視同放棄' : null, 已繳費: false, 繳費來源: null, 繳費時間: null, 簽約期限: null })
+          .update({ 車位編號: null, 車位類型: null, 配位狀態: 放棄 ? '視同放棄' : null, 已繳費: false, 繳費來源: null, 繳費時間: null, 簽約期限: null, 簽約日期: null })
           .eq('車號', plate)
       }
       // 稽核：解除會一併清掉繳費狀態 → 誤解或爭議時要查得出是誰、何時解的。

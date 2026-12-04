@@ -4,6 +4,7 @@
 // POST /rename-household  { op: 'delete', 戶號目標, ...同上憑證 }  → { 戶號, 車輛數, 釋出車位 }（2026-11-16，見下方）
 // POST /rename-household  { op: 'review', 戶號目標, type, note?, done, ...同上憑證 }  → { ok }（2026-11-17）
 //   名冊警示標記已處理（done=true，附備註）或取消（done=false）。存 roster_review（0018），寫稽核 roster.review。
+// POST /rename-household  { op: 'sign', items: [{車號, 簽約日期}], via?, ...同上憑證 }  → { 標記, 清除 }（2026-12-04，使用書簽約日期）
 // 更正戶號（2026-11-10）：住戶把戶號填錯時，由管理員改成正確的戶號。🔒 僅管理員。
 // 整戶的電話、志願、車輛、已選定車位、繳費紀錄一起搬（資料庫函式 app_rename_household，單一交易）。
 // 新戶號必須是社區實際有的戶；舊戶號不檢查格式（本來就是填錯的）。
@@ -27,6 +28,34 @@ Deno.serve(async (req) => {
       const { data: reviews } = await db.from('roster_review').select('戶號, type, note, at')
       await audit(db, 'roster.list', { body, detail: { 戶數: households.length, via: 'roster-admin' } })
       return json({ households, reviews: reviews ?? [] })
+    }
+
+    // 使用書簽約日期（2026-12-04）：名冊頁手動標記或匯入秘書的 Excel。
+    //   items: [{ 車號（資料庫實際存的鍵，自行車是合成鍵）, 簽約日期: 'YYYY-MM-DD' | null（清除） }]
+    //   前端已把檔案的列對到車；這裡只驗格式、依車號寫入。稽核記筆數與來源，不記車號清單。
+    if (body.op === 'sign') {
+      const items = Array.isArray(body.items) ? body.items : []
+      if (!items.length) return json({ error: '沒有要標記的車' }, 400)
+      if (items.length > 1500) return json({ error: '一次最多 1500 台' }, 400)
+      const byDate = new Map<string, string[]>() // 日期（'' ＝清除）→ 車號[]
+      for (const it of items) {
+        const plate = String(it?.車號 ?? '').trim()
+        const d = it?.簽約日期 == null || it.簽約日期 === '' ? '' : String(it.簽約日期)
+        if (!plate) return json({ error: '缺少車號' }, 400)
+        if (d && (!/^\d{4}-\d{2}-\d{2}$/.test(d) || Number.isNaN(Date.parse(d)))) return json({ error: `簽約日期格式不對：${d}` }, 400)
+        if (!byDate.has(d)) byDate.set(d, [])
+        byDate.get(d)!.push(plate)
+      }
+      let 標記 = 0
+      let 清除 = 0
+      for (const [d, plates] of byDate) {
+        const { data, error } = await db.from('vehicle').update({ 簽約日期: d || null }).in('車號', plates).select('車號')
+        if (error) return json({ error: error.message }, 400)
+        if (d) 標記 += (data || []).length
+        else 清除 += (data || []).length
+      }
+      await audit(db, 'sign.batch', { body, detail: { via: String(body.via ?? '手動').slice(0, 20), 送出: items.length, 標記, 清除 } })
+      return json({ ok: true, 標記, 清除 })
     }
 
     // 名冊警示已處理（2026-11-17）

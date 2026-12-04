@@ -81,7 +81,7 @@ export async function fetchHousehold(db: SupabaseClient, hid: string) {
   const { data: vehicles } = await db
     .from('vehicle')
     .select(
-      '車號, 戶號, 車種, 第幾輛, 身障, 志願小位, 特徵, 車位編號, 車位類型, 配位狀態, 簽約期限, 已繳費',
+      '車號, 戶號, 車種, 第幾輛, 身障, 志願小位, 特徵, 車位編號, 車位類型, 配位狀態, 簽約期限, 已繳費, 簽約日期',
     )
     .eq('戶號', hid)
     .order('車種')

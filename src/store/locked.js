@@ -161,6 +161,12 @@ export async function reviewWarning(hid, type, { done, note = '' }) {
   return callRename({ op: 'review', 戶號目標: hid, type, done, note, ...adminAuth() })
 }
 
+// 使用書簽約日期（管理員）：items [{ 車號, 簽約日期: 'YYYY-MM-DD' | null }]；via＝'手動'／'匯入'（寫進稽核）。
+export async function signVehicles(items, via = '手動') {
+  if (!useSupabase) throw new Error('本機模式不支援')
+  return callRename({ op: 'sign', items, via, ...adminAuth() })
+}
+
 // 刪除整戶登記（管理員）：已繳費的車後端會拒絕；該戶佔的車位一併放回可選。
 export async function deleteHousehold(hid) {
   if (!useSupabase) throw new Error('本機模式不支援刪除登記')

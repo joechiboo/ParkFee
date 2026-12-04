@@ -7,12 +7,14 @@
 // 2026-11-16：加「需聯繫」警示（戶號有誤、車號不是車牌、同一台車兩戶、車號只差一字、同電話多戶，規則在 roster-warnings.js）與刪除整戶。
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { listHouseholds, renameHousehold, deleteHousehold, reviewWarning, lockedSeats, refreshLocked } from '../store/locked.js'
+import { listHouseholds, renameHousehold, deleteHousehold, reviewWarning, signVehicles, lockedSeats, refreshLocked } from '../store/locked.js'
 import { motorSeats } from '../map/seats.js'
 import { rosterWarningItems, RED_TYPES } from '../data/roster-warnings.js'
 import { editTarget } from '../store/editTarget.js'
 import { normalizeHousehold, householdProblem, isTestHousehold } from '../data/household.js'
-import { toCSV } from '../data/csv.js'
+import { toCSV, parseCSV } from '../data/csv.js'
+import { matchSignRows, parseSignDate } from '../data/sign-import.js'
+import { readXlsxRows } from '../data/xlsx-read.js'
 import { KIND, displaySeatIds } from '../map/seat-id.js'
 
 const router = useRouter()
@@ -25,6 +27,7 @@ const showResolved = ref(false) // 只看需聯繫確認時，要不要連已處
 const reviews = ref(new Map()) // `${戶號}|${種類}` → { note, at }（名冊警示已處理，2026-11-17）
 // 繳費篩選（2026-12-02）：''＝全部；paid 已繳／due 有車位待繳／none 機車沒配到位（待第二輪、未中、視同放棄）。
 // 只看機車：自行車不收這筆（社區幫帳單與 assign-seat op=pay 都排除自行車）。一戶任一台機車符合就列出。
+// 2026-12-04 加使用書簽約：paidUnsigned 機車已繳但還沒簽（12/8、9 要聯繫的名單）／unsigned 有車位還沒簽（含自行車）／signed 已簽。
 const payFilter = ref('')
 
 // 戶號自然排序：棟別字母 → 房型編號 → 樓層；工作人員等排最後。
@@ -56,6 +59,21 @@ onMounted(reload)
 
 const isBike = (v) => v.車種 === KIND.BIKE
 const payStateOf = (v) => (isBike(v) ? null : v.已繳費 ? 'paid' : v.車位編號 ? 'due' : 'none')
+// 使用書簽約（一台車一筆，機車、自行車都要簽）：有車位才談得上簽不簽。
+const signedOf = (v) => !!v.簽約日期
+const needSign = (v) => !!v.車位編號 && !v.簽約日期
+const FILTERS = {
+  paid: (v) => payStateOf(v) === 'paid',
+  due: (v) => payStateOf(v) === 'due',
+  none: (v) => payStateOf(v) === 'none',
+  paidUnsigned: (v) => payStateOf(v) === 'paid' && needSign(v),
+  unsigned: needSign,
+  signed: signedOf,
+}
+const fmtSign = (d) => {
+  const m = String(d || '').match(/^\d{4}-(\d{2})-(\d{2})/)
+  return m ? `${+m[1]}/${+m[2]}` : ''
+}
 const plateText = (v) => (isBike(v) ? `自行車 第 ${v.第幾輛} 輛${v.特徵 ? `（${v.特徵}）` : ''}` : v.車號)
 const problemOf = (h) => householdProblem(h.戶號)
 const allMotorSeats = motorSeats()
@@ -78,7 +96,7 @@ const rows = computed(() => {
       return { ...h, problem: problemOf(h), warns, open: warns.filter((w) => !w.review).length, red: warns.some((w) => w.red), test: isTestHousehold(h.戶號) }
     })
     .filter((h) => !onlyProblem.value || h.open || (showResolved.value && h.warns.length))
-    .filter((h) => !payFilter.value || (h.vehicles || []).some((v) => payStateOf(v) === payFilter.value))
+    .filter((h) => !payFilter.value || (h.vehicles || []).some(FILTERS[payFilter.value]))
     .filter(
       (h) =>
         !k ||
@@ -96,6 +114,9 @@ const stats = computed(() => {
     自行車: vs.filter(isBike).length,
     已繳: vs.filter((v) => payStateOf(v) === 'paid').length,
     待繳: vs.filter((v) => payStateOf(v) === 'due').length,
+    已簽: vs.filter(signedOf).length,
+    未簽: vs.filter(needSign).length,
+    已繳未簽: vs.filter(FILTERS.paidUnsigned).length,
     有誤: households.value.filter((h) => openWarns(h.戶號).length).length,
     紅: households.value.filter((h) => (warnings.value.get(h.戶號) || []).some((w) => w.red)).length,
     已處理: households.value.filter((h) => (warnings.value.get(h.戶號) || []).length && !openWarns(h.戶號).length).length,
@@ -103,7 +124,7 @@ const stats = computed(() => {
 })
 
 // ── 匯出：一台車一列，Excel 可直接開（UTF-8 BOM）。要聯繫住戶確認的戶，「需聯繫確認」欄寫原因。──
-const EXPORT_COLUMNS = ['戶號', '需聯繫確認', '已處理', '聯絡電話', '登記時間', '車號', '車種', '第幾輛', '身障', '志願小位', '已選定車位', '配位狀態', '已繳費', '志願數', '電腦選號', '工作人員']
+const EXPORT_COLUMNS = ['戶號', '需聯繫確認', '已處理', '聯絡電話', '登記時間', '車號', '車種', '第幾輛', '身障', '志願小位', '已選定車位', '配位狀態', '已繳費', '簽約日期', '志願數', '電腦選號', '工作人員']
 const fmtTime = (t) => {
   if (!t) return ''
   const d = new Date(t)
@@ -130,6 +151,7 @@ function exportCsv() {
         已選定車位: v.車位編號 ? displaySeatIds(v.車位編號) : '',
         配位狀態: v.配位狀態 || '',
         已繳費: v.已繳費 ? '是' : '',
+        簽約日期: v.簽約日期 ? String(v.簽約日期).slice(0, 10) : '',
         志願數: (h.車位志願 || []).length || '',
         電腦選號: h.志願落選保底 ? '同意' : '不同意',
         工作人員: h.工作人員 ? '是' : '',
@@ -144,6 +166,91 @@ function exportCsv() {
   a.download = `登記名冊-${stamp}.csv`
   a.click()
   URL.revokeObjectURL(a.href)
+}
+
+// ── 使用書簽約日期（2026-12-04）：手動一台一台標，或匯入秘書填好的 Excel／CSV。──
+// 寫入後直接改畫面上的資料，不整頁重撈（重撈一次要打六百多戶、還會多寫一筆稽核）。
+const todayStr = () => new Date(Date.now() + 8 * 3600 * 1000).toISOString().slice(0, 10)
+const signMsg = ref('')
+const signErr = ref('')
+function applySignLocal(items) {
+  const m = new Map(items.map((x) => [x.車號, x.簽約日期 || null]))
+  for (const h of households.value) for (const v of h.vehicles || []) if (m.has(v.車號)) v.簽約日期 = m.get(v.車號)
+}
+// 手動：點車輛後面的「未簽／已簽」→ 填日期（預設今天）；已簽的清空日期＝取消。
+async function editSign(h, v) {
+  const cur = v.簽約日期 ? String(v.簽約日期).slice(0, 10) : ''
+  const typed = prompt(
+    `${h.戶號}　${plateText(v)}\n使用書簽約日期（例 ${todayStr()} 或 12/4）${cur ? '\n清空後按確定＝取消已簽' : ''}：`,
+    cur || todayStr(),
+  )
+  if (typed == null) return
+  const date = parseSignDate(typed)
+  if (date == null) {
+    alert(`日期看不懂「${typed}」，請用 2026-12-04 或 12/4 這種寫法。`)
+    return
+  }
+  if (date === cur) return
+  signErr.value = ''
+  saving.value = true
+  try {
+    const items = [{ 車號: v.車號, 簽約日期: date || null }]
+    await signVehicles(items, '手動')
+    applySignLocal(items)
+  } catch (e) {
+    signErr.value = e?.message || '儲存失敗'
+  } finally {
+    saving.value = false
+  }
+}
+// 匯入：選檔 → 預覽（新標／改日期／已一致／對不到）→ 確認才寫。空白日期的列不動，可重複匯入。
+const signFileName = ref('')
+const signTable = ref(null)
+async function onSignFile(e) {
+  const file = e.target.files?.[0]
+  e.target.value = ''
+  signMsg.value = ''
+  signErr.value = ''
+  signTable.value = null
+  signFileName.value = ''
+  if (!file) return
+  try {
+    const buf = await file.arrayBuffer()
+    if (/\.xls$/i.test(file.name)) throw new Error('舊版 .xls 讀不了，請在 Excel 另存成 .xlsx 再選一次。')
+    if (/\.xlsx$/i.test(file.name)) signTable.value = await readXlsxRows(buf)
+    else {
+      // CSV：Excel 另存的 CSV 在繁中 Windows 多半是 Big5，「CSV UTF-8」才是 UTF-8 → 先試 UTF-8，不合法再退 Big5。
+      let text
+      try {
+        text = new TextDecoder('utf-8', { fatal: true }).decode(buf)
+      } catch {
+        text = new TextDecoder('big5').decode(buf)
+      }
+      signTable.value = parseCSV(text)
+    }
+    signFileName.value = file.name
+  } catch (x) {
+    signErr.value = `讀檔失敗：${x?.message || x}`
+  }
+}
+const signPreview = computed(() => (signTable.value ? matchSignRows(signTable.value, households.value) : null))
+async function applySignImport() {
+  const p = signPreview.value
+  if (!p?.items?.length) return
+  if (!confirm(`寫入使用書簽約日期：新標 ${p.fresh} 台${p.changed ? `、改日期 ${p.changed} 台` : ''}？`)) return
+  signErr.value = ''
+  signMsg.value = ''
+  saving.value = true
+  try {
+    const r = await signVehicles(p.items, '匯入')
+    applySignLocal(p.items)
+    signMsg.value = `✅ 已寫入 ${r.標記} 台（${signFileName.value}）${r.標記 !== p.items.length ? `；預計 ${p.items.length} 台，有 ${p.items.length - r.標記} 台沒寫進去，請重新整理後再匯入一次` : ''}`
+    signTable.value = null
+  } catch (e) {
+    signErr.value = e?.message || '匯入失敗'
+  } finally {
+    saving.value = false
+  }
 }
 
 // ── 代改登記：帶整戶資料進登記頁的編輯模式，送出時用管理員憑證 ──
@@ -282,6 +389,7 @@ async function doRename() {
       <span>重機 <b>{{ stats.重機 }}</b></span>
       <span>自行車 <b>{{ stats.自行車 }}</b></span>
       <span v-if="stats.已繳 || stats.待繳">機車已繳 <b class="text-emerald-700">{{ stats.已繳 }}</b>・待繳 <b class="text-amber-700">{{ stats.待繳 }}</b> 台</span>
+      <span v-if="stats.已簽 || stats.未簽">使用書已簽 <b class="text-emerald-700">{{ stats.已簽 }}</b>・未簽 <b class="text-amber-700">{{ stats.未簽 }}</b> 台<template v-if="stats.已繳未簽">（其中機車已繳未簽 <b class="text-rose-700">{{ stats.已繳未簽 }}</b>）</template></span>
       <span v-if="stats.紅" class="rounded bg-red-200 px-2 py-0.5 font-medium text-red-900">抽籤前必須處理 {{ stats.紅 }} 戶</span>
       <span v-if="stats.有誤" class="rounded bg-yellow-200 px-2 py-0.5 font-medium text-yellow-900">需聯繫確認 {{ stats.有誤 }} 戶</span>
       <span v-if="stats.已處理" class="rounded bg-emerald-100 px-2 py-0.5 font-medium text-emerald-800">已處理 {{ stats.已處理 }} 戶</span>
@@ -297,9 +405,43 @@ async function doRename() {
           <option value="due">待繳費（有車位未繳）</option>
           <option value="paid">已繳費</option>
           <option value="none">機車未配到車位</option>
+          <option value="paidUnsigned">機車已繳費、未簽使用書</option>
+          <option value="unsigned">有車位、未簽使用書（含自行車）</option>
+          <option value="signed">已簽使用書</option>
         </select>
         <input v-model="keyword" type="search" placeholder="搜尋戶號／車號／電話" class="w-52 rounded border border-slate-300 px-2 py-1 text-sm" />
       </span>
+    </div>
+
+    <!-- 使用書簽約日期：匯入秘書填好的檔；單台手動改請點下表車輛後面的「未簽／已簽」 -->
+    <div class="mt-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <b class="text-emerald-800">使用書簽約</b>
+        <span class="text-xs text-emerald-800">
+          單台：點下表車輛後面的「未簽」填日期。整批：按「匯出 Excel」，在<b>「簽約日期」</b>欄填日期（例 12/4），存檔後選進來（.xlsx 或 CSV）。空白的列不會動，可重複匯入。
+        </span>
+        <input type="file" accept=".xlsx,.csv,text/csv" class="text-xs" :disabled="saving || !households.length" @change="onSignFile" />
+      </div>
+      <p v-if="signErr" class="mt-2 text-xs text-rose-600">{{ signErr }}</p>
+      <div v-if="signPreview" class="mt-2 space-y-1 rounded bg-white p-2 text-xs text-slate-700">
+        <div class="text-slate-500">{{ signFileName }}</div>
+        <p v-if="signPreview.error" class="text-rose-600">{{ signPreview.error }}</p>
+        <template v-else>
+          <div>
+            有填日期 {{ signPreview.列數 }} 列 → 新標 <b class="text-emerald-700">{{ signPreview.fresh }}</b> 台<template v-if="signPreview.changed">、改日期 <b class="text-amber-700">{{ signPreview.changed }}</b> 台</template><span v-if="signPreview.same" class="text-slate-500">；已是同一天 {{ signPreview.same }} 台</span>
+          </div>
+          <div v-if="signPreview.problems.length" class="text-amber-700">
+            ⚠ 對不到 {{ signPreview.problems.length }} 列（不會寫入）：
+            <ul class="ml-4 list-disc">
+              <li v-for="p in signPreview.problems" :key="p.列">第 {{ p.列 }} 列 {{ p.戶號 }}：{{ p.原因 }}</li>
+            </ul>
+          </div>
+          <button class="mt-1 rounded bg-emerald-600 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-700 disabled:opacity-40" :disabled="saving || !signPreview.items.length" @click="applySignImport">
+            寫入簽約日期（{{ signPreview.items.length }} 台）
+          </button>
+        </template>
+      </div>
+      <p v-if="signMsg" class="mt-2 text-xs text-slate-700">{{ signMsg }}</p>
     </div>
 
     <p v-if="renameMsg" class="mt-3 rounded border border-sky-200 bg-sky-50 p-2 text-sm text-sky-900">{{ renameMsg }}</p>
@@ -348,6 +490,8 @@ async function doRename() {
                   <span v-if="payStateOf(v) === 'paid'" class="ml-1 rounded bg-emerald-100 px-1 text-xs text-emerald-800">已繳</span>
                   <span v-else-if="payStateOf(v) === 'due'" class="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-800">待繳</span>
                   <span v-else-if="payStateOf(v) === 'none' && v.配位狀態" class="ml-1 text-xs text-slate-400">{{ v.配位狀態 }}</span>
+                  <button v-if="v.簽約日期" class="ml-1 rounded bg-teal-100 px-1 text-xs text-teal-800 hover:bg-teal-200 disabled:opacity-50" :disabled="saving" title="點一下改日期或取消" @click="editSign(h, v)">已簽 {{ fmtSign(v.簽約日期) }}</button>
+                  <button v-else-if="v.車位編號" class="ml-1 rounded border border-dashed border-slate-400 px-1 text-xs text-slate-500 hover:bg-slate-100 disabled:opacity-50" :disabled="saving" title="點一下填使用書簽約日期" @click="editSign(h, v)">未簽</button>
                 </div>
               </td>
               <td class="whitespace-nowrap px-3 py-2 text-xs text-slate-600">
