@@ -84,6 +84,37 @@ describe('matchSignRows（對到名冊的車）', () => {
     expect(r.problems.map((p) => p.原因).join('|')).toMatch(/沒有這個戶號.*沒有車號.*沒有車位.*日期看不懂/)
     expect(r.items).toEqual([{ 車號: 'EV-00001', 簽約日期: '2026-12-05' }])
   })
+  it('秘書的承諾書清冊：門牌數字戶號＋車位號，標題有「自行車」只找自行車位', () => {
+    // H3 房型 6 樓＝297 號 6 樓；Excel 自訂格式 000-00 存成 29706
+    const hs = [
+      {
+        戶號: 'H3-6',
+        vehicles: [
+          { 車號: 'AAA-1111', 車種: '一般', 第幾輛: 1, 車位編號: '17' },
+          { 車號: '自行車-H3-6-1', 車種: '自行車', 第幾輛: 1, 車位編號: '17' },
+          { 車號: '自行車-H3-6-2', 車種: '自行車', 第幾輛: 2, 車位編號: null },
+        ],
+      },
+    ]
+    const table = [
+      ['社區自行車車位使用承諾書簽署清冊'],
+      ['戶號', '住戶姓名', '車位號', '領取貼紙', '貼紙編號', '簽約日期', '連絡電話', '備註'],
+      ['29706', '某某', '17', '', '', '46359', '', ''],
+      ['29706', '某某', '99', '', '', '46359', '', ''],
+      ['99999', '某某', '5', '', '', '46359', '', ''],
+      ['297-06', '某某', '17', '', '', '', '', ''],
+    ]
+    const r = matchSignRows(table, hs)
+    expect(r.items).toEqual([{ 車號: '自行車-H3-6-1', 簽約日期: '2026-12-03' }])
+    expect(r.problems.map((p) => p.列)).toEqual([4, 5])
+    expect(r.problems[0].原因).toMatch(/沒有自行車車位 99/)
+    expect(r.problems[1].原因).toMatch(/沒有 999 號/)
+    // 標題沒寫車種 → 同號的機車、自行車分不出來 → 列警告不亂標
+    const r2 = matchSignRows(table.slice(1, 3), hs)
+    expect(r2.items).toEqual([])
+    expect(r2.problems[0].原因).toMatch(/兩台車/)
+  })
+
   it('缺欄位 → error', () => {
     expect(matchSignRows([['車號', '簽約日期']], households()).error).toMatch(/戶號/)
     expect(matchSignRows([['戶號', '車號', '簽約期限']], households()).error).toMatch(/簽約日期/)
