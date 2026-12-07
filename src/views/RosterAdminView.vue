@@ -420,7 +420,10 @@ async function doRename() {
         <span class="text-xs text-emerald-800">
           單台：點下表車輛後面的「未簽」填日期。整批：按「匯出 Excel」，在<b>「簽約日期」</b>欄填日期（例 12/4），存檔後選進來（.xlsx 或 CSV）。空白的列不會動，可重複匯入。
         </span>
-        <input type="file" accept=".xlsx,.csv,text/csv" class="text-xs" :disabled="saving || !households.length" @change="onSignFile" />
+        <label class="cursor-pointer rounded bg-emerald-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-emerald-800" :class="saving || !households.length ? 'pointer-events-none opacity-50' : ''">
+          ⬆ 匯入簽約日期（Excel／CSV）
+          <input type="file" accept=".xlsx,.csv,text/csv" class="hidden" :disabled="saving || !households.length" @change="onSignFile" />
+        </label>
       </div>
       <p v-if="signErr" class="mt-2 text-xs text-rose-600">{{ signErr }}</p>
       <div v-if="signPreview" class="mt-2 space-y-1 rounded bg-white p-2 text-xs text-slate-700">
