@@ -1,5 +1,5 @@
 // 兩輪抽籤演練 — 在本機把 12/1 第一輪 → 發佈／繳費／重新匯出 → 12/15 第二輪整條鏈跑一遍，
-// 並檢查不變量（不重複配位、第一輪結果不被動、放棄者不再配、每台只收一次、重機相鄰兩大位、順序號接續、可重現）。
+// 並檢查不變量（不重複配位、第一輪結果不被動、放棄者回第二輪與第 2 輛同組重抽、每台只收一次、重機相鄰兩大位、順序號接續、可重現）。
 //
 // 🔒 完全唯讀：只讀 locked_seat（anon），引擎在記憶體跑，不發佈、不改線上資料。
 //
@@ -8,7 +8,7 @@
 //   2. 模擬 12/1 發佈 + 12/2 出帳 + 12/10 繳費 + 重新匯出名冊：第一輪中籤者帶 車位編號；
 //      --paid-ratio 決定第一輪中籤者多少比例繳費（預設 1＝全繳；0.9＝一成沒繳）。
 //      第一輪中籤但沒繳的，模擬物業在維護頁批次解除 → 車位編號清空、格子回池、狀態視同放棄（--no-release-unpaid 可關）
-//   3. stage 2：第 1 輛落空者電腦補位 → 第 2 輛起 → 重機相鄰兩大位 → 工作人員，再出第二輪帳單
+//   3. stage 2：第 1 輛落空者電腦補位 → 第 2 輛＋第一輪放棄重抽者同組 → 第 3 輛起 → 重機相鄰兩大位 → 工作人員，再出第二輪帳單（2026-12-09：放棄者改回來重抽）
 //
 // 用法：
 //   node scripts/simulate-two-stage.mjs --roster private/test-data/roster-test-400.csv
@@ -125,7 +125,7 @@ const run2 = () => distribute({ registrations: entries2, seats, seed: seed + '�
 const s2 = run2()
 const idsOf = (a) => String(a.車位編號).split('、').map((x) => x.trim()).filter(Boolean)
 console.log('')
-console.log(`【第二輪 12/15】配到 ${s2.summary.assigned}（含第一輪帶入 ${s2.rounds.find((r) => r.round === '指派')?.assignments.length ?? 0}）／落選 ${s2.summary.落選}／第一輪逾期放棄 ${s2.summary.未繳費}／順序號 ${seqStart + 1}–${s2.summary.順序號迄}／剩餘 ${s2.summary.remaining}`)
+console.log(`【第二輪 12/15】配到 ${s2.summary.assigned}（含第一輪帶入 ${s2.rounds.find((r) => r.round === '指派')?.assignments.length ?? 0}）／落選 ${s2.summary.落選}／第一輪放棄重抽 ${s2.summary.放棄重抽}／順序號 ${seqStart + 1}–${s2.summary.順序號迄}／剩餘 ${s2.summary.remaining}`)
 for (const m of s2.log) console.log('   · ' + m)
 {
   // 剩餘池型別分布與還能湊幾對相鄰大位——重機配不到時先看這裡
@@ -177,13 +177,13 @@ console.log('不變量檢查：')
   const bad = s2.assigned.flatMap(idsOf).filter((id) => locked.has(id))
   ok('鎖定車位未被配出', bad.length === 0, bad.slice(0, 5).join(','))
 }
-// 4. 第二輪一般機車（非工作人員、未放棄）全部有位，除非池已空
+// 4. 第二輪一般機車（非工作人員，含放棄重抽者）全部有位，除非池已空
 {
-  const target = entries2.filter((e) => e.車種 === '一般' && e.工作人員 !== 'Y' && e.配位狀態 !== FORFEIT_STATUS)
+  const target = entries2.filter((e) => e.車種 === '一般' && e.工作人員 !== 'Y')
   const by2 = new Map(s2.assigned.map((a) => [a.車號, a]))
   const miss = target.filter((e) => !by2.has(e.車號))
   const poolEmpty = s2.summary.remaining === 0
-  ok('一般機車（未放棄）全部配到位', miss.length === 0 || poolEmpty, miss.length ? `${miss.length} 台沒位，剩餘 ${s2.summary.remaining}` : `${target.length} 台`)
+  ok('一般機車（含放棄重抽）全部配到位', miss.length === 0 || poolEmpty, miss.length ? `${miss.length} 台沒位，剩餘 ${s2.summary.remaining}` : `${target.length} 台`)
 }
 // 5. 重機：兩格皆大位且實體相鄰；不在第二輪待安排
 {
@@ -193,7 +193,7 @@ console.log('不變量檢查：')
     return ids.length !== 2 || ids.some((id) => seatType.get(id) !== '大') || !(ADJ[ids[0]] || []).map(String).includes(ids[1])
   })
   ok('重機皆配相鄰兩大位', bad.length === 0, `${heavies.length} 台重機配到${bad.length ? '，異常 ' + bad.map((a) => a.車號 + ':' + a.車位編號).slice(0, 3).join(' ') : ''}`)
-  ok('第二輪待安排只剩視同放棄者', s2.待安排.every((w) => w.原因 === REASON.UNPAID), `${s2.待安排.length} 台`)
+  ok('第二輪沒有待安排（放棄者已回來重抽）', s2.待安排.length === 0, `${s2.待安排.length} 台`)
 }
 // 6. 第一輪：第 2 輛起與工作人員列待第二輪、沒有電腦輪
 {
@@ -215,11 +215,20 @@ console.log('不變量檢查：')
 }
 // 9. 可重現
 ok('同種子第二輪可重現', JSON.stringify(run2().assigned) === JSON.stringify(s2.assigned))
-// 10. 視同放棄者不再配到位
+// 10. 放棄重抽者（2026-12-09）：與第 2 輛同組抽——不出現在 R1 那組，順序號落在第 2 輛那組的號段裡、不集中在前段
 {
-  const out = new Set(entries2.filter((e) => e.配位狀態 === FORFEIT_STATUS).map((e) => e.車號))
-  const bad = s2.assigned.filter((a) => out.has(a.車號)).map((a) => a.車號)
-  ok('視同放棄者第二輪不再配位', bad.length === 0, `${out.size} 台放棄${bad.length ? '，被配到 ' + bad.slice(0, 5).join(',') : ''}`)
+  const out = new Set(entries2.filter((e) => e.配位狀態 === FORFEIT_STATUS && e.車種 === '一般' && e.工作人員 !== 'Y').map((e) => e.車號))
+  const r1 = new Set((s2.rounds.find((r) => r.round === 1)?.draws ?? []).map((d) => d.車號))
+  const g2 = (s2.rounds.find((r) => r.round === 2)?.draws ?? [])
+  const inR1 = [...out].filter((p) => r1.has(p))
+  const inG2 = g2.filter((d) => out.has(d.車號))
+  ok('放棄重抽者不在第 1 輛那組、全數在第 2 輛那組', inR1.length === 0 && inG2.length === out.size, `${out.size} 台放棄，第 2 輛組共 ${g2.length} 台`)
+  if (out.size && g2.length > out.size) {
+    // 機會相同的粗檢：放棄者的平均順序名次應接近整組的中間（0.5），容許 ±0.15
+    const rank = new Map(g2.map((d, i) => [d.車號, (i + 0.5) / g2.length]))
+    const avg = inG2.reduce((t, d) => t + rank.get(d.車號), 0) / inG2.length
+    ok('放棄重抽者在同組內順位平均居中（沒被排前或排後）', Math.abs(avg - 0.5) <= 0.15, `平均名次 ${avg.toFixed(2)}（0＝最前、1＝最後）`)
+  }
 }
 // 11. 兩輪帳單：每台配到位的機車恰好出帳一次，金額相符（第二輪結果帶著第一輪的車，不排除就重收）
 {

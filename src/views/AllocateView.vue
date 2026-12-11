@@ -304,7 +304,7 @@ function downloadResultCSV(pub = true) {
           <li><b>Round 2＋ 第二輛起</b>：用前輪剩餘車位依序取志願；耗盡則落選。</li>
         </ul>
         <p><b>重機</b>只登記、<b>不參與抽籤</b>，列「待安排」、不算落選；所有非重機車位確定後，若有多餘機車位再行安排，一台占<b>相鄰兩個大位</b>（不含小位、不得用無障礙位）。<b>社宅戶</b>只配<b>公益位</b>（一般戶反之不配公益位）。<b>志願全落空者</b>：勾「<b>電腦選號</b>」→ 系統自動配<b>本棟靠電梯剩位</b>（引擎內、可重現）；沒勾 → 列「落選名單」交物業第二階段（候補）。</p>
-        <p><b>兩輪抽籤</b>（2026-11-05 定：兩輪分開收費，抽中才繳）：<b>12/1 第一輪</b>只抽每戶第 1 輛一般機車，第 2 輛起與工作人員列「待第二輪」、不算落選；<b>12/15 第二輪</b>用第一輪發佈後重新匯出的名冊（中籤者帶車位編號＝免抽），依序：第 1 輛落空者電腦補位 → 第 2 輛起依志願抽、落空者一律電腦補位 → 重機取相鄰兩大位 → 工作人員。第二輪發佈只寫入本輪新配的，不動第一輪。<b>自行車</b>比照分兩輪（2026-11-24 定）：12/1 只抽每戶第 1 輛，第 2 輛起列「待第二輪」；12/15 用剩餘車位依第 2、3、4 輛的順序抽，抽完仍不足者列候補。</p>
+        <p><b>兩輪抽籤</b>（2026-11-05 定：兩輪分開收費，抽中才繳）：<b>12/1 第一輪</b>只抽每戶第 1 輛一般機車，第 2 輛起與工作人員列「待第二輪」、不算落選；<b>12/15 第二輪</b>用第一輪發佈後重新匯出的名冊（中籤者帶車位編號＝免抽），依序：第 1 輛落空者電腦補位 → 第 2 輛與<b>第一輪放棄重抽者</b>同一組抽順序號、依志願取位、落空者一律電腦補位 → 第 3 輛起 → 重機取相鄰兩大位 → 工作人員。第一輪中籤但逾期未完成繳費／簽署、已在維護頁批次解除的車，回到第二輪重抽，與第 2 輛機會相同（2026-12-09 定，原為不再分配）。第二輪發佈只寫入本輪新配的，不動第一輪。<b>自行車</b>比照分兩輪（2026-11-24 定）：12/1 只抽每戶第 1 輛，第 2 輛起列「待第二輪」；12/15 用剩餘車位依第 2、3、4 輛的順序抽，抽完仍不足者列候補。</p>
         <p class="text-slate-500">固定種子 → 結果可重現；種子／時間／各輪過程全留存供監察。重抽＝換新種子重跑，歷次紀錄保留。</p>
       </div>
     </details>
@@ -316,13 +316,13 @@ function downloadResultCSV(pub = true) {
         <div class="flex flex-wrap gap-x-4 gap-y-1">
           <label class="inline-flex items-center gap-1"><input v-model="stage" type="radio" value="all" /> 一次跑完（每月演練）</label>
           <label class="inline-flex items-center gap-1"><input v-model="stage" type="radio" value="1" /> 第一輪 12/1：只抽每戶第 1 輛一般機車、第 1 輛自行車</label>
-          <label class="inline-flex items-center gap-1"><input v-model="stage" type="radio" value="2" /> 第二輪 12/15：補位 → 第 2 輛起 → 重機 → 工作人員；自行車第 2 輛起</label>
+          <label class="inline-flex items-center gap-1"><input v-model="stage" type="radio" value="2" /> 第二輪 12/15：補位 → 第 2 輛＋第一輪放棄重抽 → 第 3 輛起 → 重機 → 工作人員；自行車第 2 輛起</label>
         </div>
         <div v-if="stage === '2'" class="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
           <label class="inline-flex items-center gap-1">順序號接續 <input v-model.number="seqStart" type="number" min="0" class="w-16 rounded border border-slate-300 px-1 py-0.5" /> 號之後</label>
           <label class="inline-flex items-center gap-1">自行車順序號接續 <input v-model.number="bikeSeqStart" type="number" min="0" class="w-16 rounded border border-slate-300 px-1 py-0.5" /> 號之後</label>
           <label class="inline-flex items-center gap-1"><input v-model="extraSmallFirst" type="checkbox" /> 第 2 輛起補位先取小位（把相鄰大位留給重機；關掉則重機幾乎排不到）</label>
-          <span>請先到維護頁「未繳費」解除第一輪逾期者，再重新匯出名冊（中籤者帶車位編號＝免抽，視同放棄者不再分配）；發佈只寫入本輪新配的，不動第一輪。</span>
+          <span>請先到維護頁「未繳費」解除第一輪逾期者，再重新匯出名冊（中籤者帶車位編號＝免抽；被解除的視同放棄者回來重抽，與第 2 輛同一組）；發佈只寫入本輪新配的，不動第一輪。</span>
         </div>
       </fieldset>
       <label class="block grow">
@@ -368,9 +368,9 @@ function downloadResultCSV(pub = true) {
           <div class="text-xs text-slate-600">待第二輪（12/15 再分配）</div>
           <div class="text-xl font-semibold text-slate-800">{{ result.summary.待第二輪 }}</div>
         </div>
-        <div v-if="result.summary.未繳費" class="rounded-lg border border-amber-200 bg-amber-50 p-3">
-          <div class="text-xs text-amber-700">第一輪逾期視同放棄</div>
-          <div class="text-xl font-semibold text-amber-800">{{ result.summary.未繳費 }}</div>
+        <div v-if="result.summary.放棄重抽" class="rounded-lg border border-amber-200 bg-amber-50 p-3">
+          <div class="text-xs text-amber-700">第一輪放棄、本輪重抽（與第 2 輛同組）</div>
+          <div class="text-xl font-semibold text-amber-800">{{ result.summary.放棄重抽 }}</div>
         </div>
         <div class="rounded-lg border border-slate-200 bg-white p-3">
           <div class="text-xs text-slate-500">剩餘車位</div>

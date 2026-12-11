@@ -79,7 +79,7 @@ export const REASON = {
   HEAVY_WAIT: '重機不參與抽籤，待安排',
   STAFF_PENDING: '暫緩（尚有住戶未配到車位）', // 工作人員專用：住戶優先，讓位義務在前
   NEXT_STAGE: '待第二輪再分配', // 兩輪抽籤 stage 1（12/1）：第 2 輛起與工作人員本輪不抽，不算落選
-  UNPAID: '未繳費，視同放棄', // 兩輪抽籤 stage 2（12/15）onlyPaid：未繳費者不分配
+  UNPAID: '未繳費，視同放棄', // 引擎 2026-12-09 起不再產生（放棄者改回第二輪重抽）；保留鍵名給舊結果檔相容
 }
 
 // 車種 → 可停型別（志願篩選用）。重機取相鄰兩格（HEAVY_PAIR_TYPES）、不走此表。
@@ -211,8 +211,10 @@ export function distribute({
   // 兩輪抽籤、兩輪收費（2026-11-05：抽中才繳，第一輪 12/11 晚上 8 點止（原 12/10，經理 11/27 改）、第二輪 12/25 止）：
   //   stage 1（12/1）：只抽每戶第 1 輛一般機車；第 2 輛起與工作人員列「待第二輪」、不算落選；重機列待安排。
   //   stage 2（12/15）：名冊重新匯出後，第一輪中籤者帶車位編號走 preset；第一輪逾期被解除的（配位狀態＝視同放棄）
-  //     不再分配。第二輪的車此時還沒收費，所以不看已繳費。順序：第 1 輛落空者先由電腦補位
-  //     → 第 2 輛起依志願抽、落空者一律電腦補位（登記確認表：不填或志願被選走即同意電腦配位）→ 重機（相鄰兩大位）→ 工作人員。
+  //     回來重抽，併入第 2 輛那一組（2026-12-09 改，原為不再分配）。第二輪的車此時還沒收費，所以不看已繳費。
+  //     順序：第 1 輛落空者（第一輪真的沒配到的）先由電腦補位
+  //     → 第 2 輛＋放棄重抽者同組依志願抽、落空者一律電腦補位（登記確認表：不填或志願被選走即同意電腦配位）
+  //     → 第 3 輛起 → 重機（相鄰兩大位）→ 工作人員。
   //   'all'（預設）：一次跑完，供每月演練與既有測試；行為與加 stage 前完全相同。
   stage = 'all',
   seqStart = 0, // 順序號起算（stage 2 可接續第一輪最後一號；預設從 1 開始）
@@ -244,14 +246,14 @@ export function distribute({
     pending = pending.filter((x) => x.第幾輛 === 1)
     staff = []
   }
-  if (STAGE === 2) {
-    // 中籤逾期未繳，已在維護頁解除：車位清空但留下狀態。不擋掉的話會被當成「第一輪沒配到」重新抽到。
-    const forfeited = (x) => x.配位狀態 === FORFEIT_STATUS
-    for (const e of [...pending, ...staff, ...heavyWaiting].filter(forfeited)) deferred.push({ e, 原因: REASON.UNPAID })
-    pending = pending.filter((x) => !forfeited(x))
-    staff = staff.filter((x) => !forfeited(x))
-    heavyWaiting = heavyWaiting.filter((x) => !forfeited(x))
-  }
+  // 第一輪中籤但逾期未完成繳費／簽署，已在維護頁批次解除（車位清空、狀態留「視同放棄」）。
+  // 2026-12-09 使用者定：這些車**回到第二輪重抽**，與各戶第 2 輛同一組抽順序號、機會相同——
+  //   不排在前面（否則會當成「第 1 輛落空者」優先補位、多半抽回原格，期限形同虛設），也不墊底。
+  //   11/05 原定「不再分配」，此處改掉。重機、工作人員的放棄者照各自原本的組別。
+  const forfeited = (x) => STAGE === 2 && x.配位狀態 === FORFEIT_STATUS
+  // 抽籤組別：一般是第幾輛；放棄重抽的第 1 輛併入第 2 輛那一組。
+  const groupOf = (x) => (forfeited(x) ? Math.max(2, x.第幾輛) : x.第幾輛)
+  const redraw = STAGE === 2 ? pending.filter(forfeited).length : 0
   // stage 2：重機在一般機車之後抽；住戶依第幾輛分組抽順序號，工作人員的重機併入工作人員輪最後。
   const heavyDraw = STAGE === 2 ? heavyWaiting.filter((e) => !e.工作人員) : []
   const heavyStaff = STAGE === 2 ? heavyWaiting.filter((e) => e.工作人員) : []
@@ -322,7 +324,7 @@ export function distribute({
   // ── Round 1：一戶一位（每戶第 1 輛一般機車，已指派者除外）──────────────────
   {
     // 志願小位旗標不再在此分流（見檔頭 Round 1 說明）：已選定者早在 preset 記入、不會出現在 pending。
-    const others = pending.filter((e) => e.第幾輛 === 1 && !assignedHouse.has(e.戶號))
+    const others = pending.filter((e) => groupOf(e) === 1 && !assignedHouse.has(e.戶號))
     const a = []
     const draws = []
 
@@ -347,10 +349,10 @@ export function distribute({
   if (STAGE === 2) runComputer({ force: true, fallback: true, nths: (n) => n === 1, name: '電腦補位（第 1 輛落空者）', round: '電腦1' })
 
   // ── Round 2+：第二位起（依序用前一輪剩餘；耗盡則自然全落選）──────────
-  const generalExtra = pending.filter((e) => e.第幾輛 >= 2)
-  const extraNths = [...new Set(generalExtra.map((e) => e.第幾輛))].sort((x, y) => x - y)
+  const generalExtra = pending.filter((e) => groupOf(e) >= 2)
+  const extraNths = [...new Set(generalExtra.map(groupOf))].sort((x, y) => x - y)
   for (const nth of extraNths) {
-    const cands = generalExtra.filter((e) => e.第幾輛 === nth)
+    const cands = generalExtra.filter((e) => groupOf(e) === nth)
     const a = []
     const draws = []
     const order = seededShuffle(cands, rng)
@@ -394,8 +396,8 @@ export function distribute({
     const targets = lost
       .filter((l) => l.原因 === REASON.LOST || l.原因 === REASON.NO_WISH)
       .map((l) => ({ l, e: entryOf.get(key(l)) }))
-      .filter(({ e }) => e && (force || e.電腦選號) && (!nths || nths(e.第幾輛)))
-      .sort((p, q) => p.e.第幾輛 - q.e.第幾輛 || (p.l.順序號 ?? 0) - (q.l.順序號 ?? 0))
+      .filter(({ e }) => e && (force || e.電腦選號) && (!nths || nths(groupOf(e))))
+      .sort((p, q) => groupOf(p.e) - groupOf(q.e) || (p.l.順序號 ?? 0) - (q.l.順序號 ?? 0))
 
     const a = []
     const rescued = new Set()
@@ -502,7 +504,7 @@ export function distribute({
   const nextStage = deferred.filter((d) => d.原因 === REASON.NEXT_STAGE).length
   const unpaid = deferred.filter((d) => d.原因 === REASON.UNPAID).length
   if (nextStage) say(`待第二輪：${nextStage} 台（第 2 輛起／工作人員，12/15 再分配）`)
-  if (unpaid) say(`未繳費視同放棄：${unpaid} 台，本輪不分配`)
+  if (redraw) say(`第一輪放棄重抽：${redraw} 台，併入第 2 輛那一組抽順序號`)
 
   return {
     seed,
@@ -520,7 +522,8 @@ export function distribute({
       落選: lost.length,
       待安排: waiting.length,
       待第二輪: nextStage,
-      未繳費: unpaid,
+      未繳費: unpaid, // 2026-12-09 起恆為 0（放棄者改重抽）；保留欄位給舊結果檔與畫面相容
+      放棄重抽: redraw,
       remaining: pool.remaining(),
       順序號迄: seqCounter,
     },

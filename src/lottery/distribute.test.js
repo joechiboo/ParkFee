@@ -743,7 +743,7 @@ describe('兩輪抽籤（stage 1＝12/1 只抽第 1 輛；stage 2＝12/15 補位
     expect(r2.assigned[0]).toMatchObject({ 車號: 'S2', 車位編號: '2、3', 配位方式: VIA.STAFF, 順序號: null })
   })
 
-  it('stage 2：第二輪的車還沒收費，未繳也照常分配；視同放棄者不再分配；未解除的未繳 preset 只警告', () => {
+  it('stage 2：第二輪的車還沒收費，未繳也照常分配；視同放棄者回來重抽；未解除的未繳 preset 只警告', () => {
     const r = run(
       [
         { 戶號: 'A', 車號: 'A1', 第幾輛: 1, 車位志願: ['2'], 車位編號: '2', 已繳費: 'N' }, // 逾期但還沒解除
@@ -754,22 +754,63 @@ describe('兩輪抽籤（stage 1＝12/1 只抽第 1 輛；stage 2＝12/15 補位
       { stage: 2, computerPickOrder: pick },
     )
     expect(r.assigned.map((a) => a.車號)).toContain('B1')
-    expect(r.assigned.map((a) => a.車號)).not.toContain('C1')
-    expect(r.待安排.map((w) => [w.車號, w.原因])).toEqual([['C1', REASON.UNPAID]])
-    expect(r.summary.未繳費).toBe(1)
+    expect(r.assigned.map((a) => a.車號)).toContain('C1') // 2026-12-09：放棄者回第二輪重抽
+    expect(r.待安排).toHaveLength(0)
+    expect(r.summary.未繳費).toBe(0)
+    expect(r.summary.放棄重抽).toBe(1)
     expect(r.log.some((m) => m.includes('已指派但未繳費 1 台'))).toBe(true)
   })
 
-  it('stage 2：只有放棄的那台不分配，同戶第 2 輛照抽；第一輪落選（未中）照常補位', () => {
+  it('stage 2：放棄重抽者併入第 2 輛那一組（輪次 2、同組抽順序號），不排在第 1 輛落空者那組', () => {
     const r = run(
       [
         { 戶號: 'C', 車號: 'C1', 第幾輛: 1, 車位志願: ['3'], 配位狀態: '視同放棄' },
-        { 戶號: 'C', 車號: 'C2', 第幾輛: 2, 車位志願: ['3'], 配位狀態: '待第二輪' },
+        { 戶號: 'E', 車號: 'E2', 第幾輛: 2, 車位志願: ['3'], 配位狀態: '待第二輪' },
         { 戶號: 'D', 車號: 'D1', 第幾輛: 1, 車位志願: ['2'], 配位狀態: '未中' },
       ],
       { stage: 2, computerPickOrder: pick },
     )
-    expect(r.assigned.map((a) => a.車號).sort()).toEqual(['C2', 'D1'])
+    const by = Object.fromEntries(r.assigned.map((a) => [a.車號, a]))
+    expect(Object.keys(by).sort()).toEqual(['C1', 'D1', 'E2'])
+    expect(by.D1.輪次).toBe(1) // 第一輪真的沒配到的第 1 輛：仍在最前面那組
+    expect(by.D1.順序號).toBe(1)
+    expect(by.C1.輪次).toBe(2) // 放棄重抽：跟第 2 輛同組
+    expect(by.E2.輪次).toBe(2)
+    expect([by.C1.順序號, by.E2.順序號].sort()).toEqual([2, 3])
+    // R1 那組的抽籤名單裡沒有放棄者
+    expect(r.rounds.find((x) => x.round === 1).draws.map((d) => d.車號)).toEqual(['D1'])
+    expect(r.rounds.find((x) => x.round === 2).draws.map((d) => d.車號).sort()).toEqual(['C1', 'E2'])
+  })
+
+  it('stage 2：放棄重抽者與第 2 輛機會相同——換 seed 兩種先後都會出現', () => {
+    const roster = [
+      { 戶號: 'C', 車號: 'C1', 第幾輛: 1, 車位志願: ['3'], 配位狀態: '視同放棄' },
+      { 戶號: 'E', 車號: 'E2', 第幾輛: 2, 車位志願: ['3'], 配位狀態: '待第二輪' },
+    ]
+    const winners = new Set()
+    for (let i = 0; i < 40; i++) {
+      const r = run(roster, { stage: 2, computerPickOrder: pick, seed: `s${i}` })
+      winners.add(r.assigned.find((a) => a.車位編號 === '3').車號)
+      expect(r.assigned).toHaveLength(2) // 沒搶到志願的那台由電腦補位
+    }
+    expect([...winners].sort()).toEqual(['C1', 'E2'])
+  })
+
+  it('stage 2：放棄重抽者志願落空一樣由電腦補位；第 3 輛排在這一組之後', () => {
+    const r = run(
+      [
+        { 戶號: 'C', 車號: 'C1', 第幾輛: 1, 車位志願: [], 配位狀態: '視同放棄' },
+        { 戶號: 'F', 車號: 'F3', 第幾輛: 3, 車位志願: ['3'], 配位狀態: '待第二輪' },
+      ],
+      { stage: 2, computerPickOrder: pick },
+    )
+    const by = Object.fromEntries(r.assigned.map((a) => [a.車號, a]))
+    expect(by.C1.順序號).toBe(1) // 第 2 輛那組先抽
+    expect(by.F3.順序號).toBe(2)
+    expect(by.F3.車位編號).toBe('3') // F3 先依志願取走 3
+    expect(by.C1.配位方式).toBe(VIA.COMPUTER) // C1 沒填志願 → 電腦補位（候選序 3 已被拿走 → 1）
+    expect(by.C1.車位編號).toBe('1')
+    expect(r.落選).toHaveLength(0)
   })
 
   it('stage 1 不看視同放棄（12/1 前不會有）；all 也不受影響', () => {
