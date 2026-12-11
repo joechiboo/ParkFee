@@ -105,6 +105,12 @@ const rows = computed(() => {
         (h.vehicles || []).some((v) => String(v.車號).toUpperCase().includes(k)),
     )
 })
+// 篩選後的數量（2026-12-09）：有套任何條件才顯示。戶＝下表列數；台＝這些戶裡符合繳費／簽署條件的車（沒選該條件就不算台數）。
+const filtering = computed(() => onlyProblem.value || !!payFilter.value || !!keyword.value.trim())
+const filtered = computed(() => ({
+  戶: rows.value.length,
+  台: payFilter.value ? rows.value.reduce((n, h) => n + (h.vehicles || []).filter(FILTERS[payFilter.value]).length, 0) : null,
+}))
 const stats = computed(() => {
   const vs = households.value.flatMap((h) => h.vehicles || [])
   return {
@@ -410,6 +416,9 @@ async function doRename() {
           <option value="signed">已簽使用書</option>
         </select>
         <input v-model="keyword" type="search" placeholder="搜尋戶號／車號／電話" class="w-52 rounded border border-slate-300 px-2 py-1 text-sm" />
+        <span v-if="filtering" class="rounded bg-sky-100 px-2 py-0.5 font-medium text-sky-900">
+          篩選後 {{ filtered.戶 }} 戶<template v-if="filtered.台 != null">／{{ filtered.台 }} 台</template>
+        </span>
       </span>
     </div>
 
