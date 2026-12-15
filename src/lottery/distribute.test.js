@@ -743,6 +743,28 @@ describe('兩輪抽籤（stage 1＝12/1 只抽第 1 輛；stage 2＝12/15 補位
     expect(r2.assigned[0]).toMatchObject({ 車號: 'S2', 車位編號: '2、3', 配位方式: VIA.STAFF, 順序號: null })
   })
 
+  it('stage 2 residentsOnly：只抽住戶一般機車；重機與工作人員列待安排、不佔位、不算落選', () => {
+    const r = run(
+      [
+        { 戶號: 'A', 車號: 'A2', 第幾輛: 2, 車位志願: ['2'] },
+        { 戶號: 'B', 車號: 'B3', 第幾輛: 3, 車位志願: ['3'] },
+        { 戶號: 'H', 車號: 'H1', 第幾輛: 1, 車種: '重機' },
+        { 戶號: '員工-S', 車號: 'S1', 第幾輛: 1, 車位志願: ['1'], 工作人員: 'Y' },
+        { 戶號: '員工-T', 車號: 'T1', 第幾輛: 1, 車種: '重機', 工作人員: 'Y' },
+      ],
+      { stage: 2, residentsOnly: true, computerPickOrder: pick },
+    )
+    expect(r.assigned.map((a) => a.車號).sort()).toEqual(['A2', 'B3']) // 第 2、第 3 輛都抽
+    expect(r.落選).toHaveLength(0)
+    expect(Object.fromEntries(r.待安排.map((w) => [w.車號, w.原因]))).toEqual({
+      H1: REASON.HEAVY_WAIT,
+      T1: REASON.HEAVY_WAIT,
+      S1: REASON.LATER_BATCH,
+    })
+    expect(r.rounds.map((x) => x.round)).not.toContain('重機')
+    expect(r.rounds.map((x) => x.round)).not.toContain('工作人員')
+  })
+
   it('stage 2：第二輪的車還沒收費，未繳也照常分配；視同放棄者回來重抽；未解除的未繳 preset 只警告', () => {
     const r = run(
       [

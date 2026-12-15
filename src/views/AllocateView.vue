@@ -109,6 +109,8 @@ const bikeSeqStart = ref(0) // 第二輪：自行車順序號接續第一輪最�
 // 第二輪：第 2 輛起的電腦補位先取小位。tower-priority 只排了大位，不開的話 400 台名冊演練重機只配到 1/18
 // （2026-11-03 scripts/simulate-two-stage.mjs）；開了 17/18、一般機車仍全部有位。待管委會定，先預設開。
 const extraSmallFirst = ref(true)
+// 第二輪只抽住戶的一般機車，重機與工作人員另排一梯（2026-12-15 使用者定）。預設開。
+const residentsOnly = ref(true)
 const result = ref(null)
 // 自行車另跑一支引擎（辦法伍三：直接抽車位、不填志願）。刻意不與機車合併，
 // 讓 12/1 機車抽籤的程式路徑完全不受自行車影響 —— 見 distribute-bikes.js 檔頭。
@@ -125,6 +127,7 @@ function run() {
     stage: stage.value,
     seqStart: stage.value === '2' ? Number(seqStart.value) || 0 : 0,
     extraSmallFirst: stage.value === '2' && extraSmallFirst.value,
+    residentsOnly: stage.value === '2' && residentsOnly.value,
   })
   result.value = r
   // 種子由同一個輸入衍生 → 一組種子可重現兩邊，但兩邊的亂數流互不干擾。
@@ -321,6 +324,7 @@ function downloadResultCSV(pub = true) {
         <div v-if="stage === '2'" class="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
           <label class="inline-flex items-center gap-1">順序號接續 <input v-model.number="seqStart" type="number" min="0" class="w-16 rounded border border-slate-300 px-1 py-0.5" /> 號之後</label>
           <label class="inline-flex items-center gap-1">自行車順序號接續 <input v-model.number="bikeSeqStart" type="number" min="0" class="w-16 rounded border border-slate-300 px-1 py-0.5" /> 號之後</label>
+          <label class="inline-flex items-center gap-1 font-medium text-slate-800"><input v-model="residentsOnly" type="checkbox" /> 只抽住戶（重機與工作人員另排一梯，本輪列待安排）</label>
           <label class="inline-flex items-center gap-1"><input v-model="extraSmallFirst" type="checkbox" /> 第 2 輛起補位先取小位（把相鄰大位留給重機；關掉則重機幾乎排不到）</label>
           <span>請先到維護頁「未繳費」解除第一輪逾期者，再重新匯出名冊（中籤者帶車位編號＝免抽；被解除的視同放棄者回來重抽，與第 2 輛同一組）；發佈只寫入本輪新配的，不動第一輪。</span>
         </div>
@@ -361,7 +365,7 @@ function downloadResultCSV(pub = true) {
           <div class="text-xl font-semibold text-rose-800">{{ result.summary.落選 }}</div>
         </div>
         <div v-if="result.summary.待安排 - result.summary.待第二輪 - result.summary.未繳費 > 0" class="rounded-lg border border-sky-200 bg-sky-50 p-3">
-          <div class="text-xs text-sky-700">重機待安排（不抽籤）</div>
+          <div class="text-xs text-sky-700">重機／工作人員待安排（本輪不抽）</div>
           <div class="text-xl font-semibold text-sky-800">{{ result.summary.待安排 - result.summary.待第二輪 - result.summary.未繳費 }}</div>
         </div>
         <div v-if="result.summary.待第二輪" class="rounded-lg border border-slate-200 bg-slate-50 p-3">

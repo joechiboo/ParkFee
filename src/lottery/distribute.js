@@ -78,6 +78,7 @@ export const REASON = {
   HEAVY_SHORT: '無相鄰兩格可配重機',
   HEAVY_WAIT: '重機不參與抽籤，待安排',
   STAFF_PENDING: '暫緩（尚有住戶未配到車位）', // 工作人員專用：住戶優先，讓位義務在前
+  LATER_BATCH: '另排梯次（重機與工作人員於第二輪後安排）', // stage 2 residentsOnly：工作人員本輪不排
   NEXT_STAGE: '待第二輪再分配', // 兩輪抽籤 stage 1（12/1）：第 2 輛起與工作人員本輪不抽，不算落選
   UNPAID: '未繳費，視同放棄', // 引擎 2026-12-09 起不再產生（放棄者改回第二輪重抽）；保留鍵名給舊結果檔相容
 }
@@ -221,6 +222,9 @@ export function distribute({
   // stage 2 專用：第 2 輛起的電腦補位先取小位、再取大位（tower-priority 只排了大位，一般機車全往大位塞會把
   //   重機要的相鄰兩大位用光）。第 1 輛補位不受影響，仍是本棟靠電梯。待管委會定，預設關。
   extraSmallFirst = false,
+  // stage 2 專用：只抽住戶的一般機車，重機與工作人員另排一梯（2026-12-15 使用者定）。
+  //   重機照舊列「待安排」；工作人員列待安排、原因 LATER_BATCH；都不佔位、不算落選。
+  residentsOnly = false,
 }) {
   const ADJ = adjacency ?? REAL_ADJ
   const STAGE = stage === 1 || stage === '1' ? 1 : stage === 2 || stage === '2' ? 2 : 'all'
@@ -255,8 +259,14 @@ export function distribute({
   const groupOf = (x) => (forfeited(x) ? Math.max(2, x.第幾輛) : x.第幾輛)
   const redraw = STAGE === 2 ? pending.filter(forfeited).length : 0
   // stage 2：重機在一般機車之後抽；住戶依第幾輛分組抽順序號，工作人員的重機併入工作人員輪最後。
-  const heavyDraw = STAGE === 2 ? heavyWaiting.filter((e) => !e.工作人員) : []
-  const heavyStaff = STAGE === 2 ? heavyWaiting.filter((e) => e.工作人員) : []
+  const RES_ONLY = STAGE === 2 && !!residentsOnly
+  if (RES_ONLY) {
+    for (const e of staff) deferred.push({ e, 原因: REASON.LATER_BATCH })
+    staff = []
+  }
+  const heavyNow = STAGE === 2 && !RES_ONLY
+  const heavyDraw = heavyNow ? heavyWaiting.filter((e) => !e.工作人員) : []
+  const heavyStaff = heavyNow ? heavyWaiting.filter((e) => e.工作人員) : []
 
   const assigned = []
   const lost = [] // 落選名單 → 交物業第二階段（勾保底→就近補、未勾→候補）
@@ -498,7 +508,9 @@ export function distribute({
   }
 
   const waitRow = (e, 原因) => ({ 戶號: e.戶號, 車號: e.車號, 車種: e.車種, 第幾輛: e.第幾輛, 工作人員: e.工作人員, 原因 })
-  const heavyWait = STAGE === 2 ? [] : heavyWaiting.map((e) => waitRow(e, REASON.HEAVY_WAIT))
+  const heavyWait = heavyNow ? [] : heavyWaiting.map((e) => waitRow(e, REASON.HEAVY_WAIT))
+  const laterStaff = deferred.filter((d) => d.原因 === REASON.LATER_BATCH).length
+  if (RES_ONLY) say(`本輪只抽住戶：重機 ${heavyWait.length} 台、工作人員 ${laterStaff} 台另排一梯`)
   const waiting = [...heavyWait, ...deferred.map(({ e, 原因 }) => waitRow(e, 原因))]
   if (heavyWait.length) say(`重機待安排：${heavyWait.length} 台，不參與抽籤`)
   const nextStage = deferred.filter((d) => d.原因 === REASON.NEXT_STAGE).length
