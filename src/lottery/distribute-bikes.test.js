@@ -267,6 +267,34 @@ describe('兩輪抽籤（2026-11-24：自行車第 2 輛起留到第二輪）', 
     expect(r.待安排).toHaveLength(0)
   })
 })
+describe('第一輪放棄者回第二輪重抽（2026-12-15，比照機車）', () => {
+  it('視同放棄的第 1 輛併入第 2 輛那組：排在第 1 輛候補者之後，與第 2 輛同組抽', () => {
+    const roster = [
+      bike('W', 1), // 第一輪候補的第 1 輛
+      bike('F', 1, { 配位狀態: '視同放棄' }), // 逾期未簽、已收回
+      bike('X', 2),
+    ]
+    // 只有 1 格：一定是第 1 輛候補者拿走，放棄者與第 2 輛都候補
+    const r = distributeBikes({ registrations: roster, seats: SEATS(1), seed: 't', socialHousingPublicOnly: false, stage: 2 })
+    expect(r.assigned.map((a) => a.戶號)).toEqual(['W'])
+    expect(r.summary.放棄重抽).toBe(1)
+    expect(r.落選.map((l) => l.輪次)).toEqual([2, 2])
+    // 換種子：放棄者與第 2 輛誰先，兩種都要出現（機會相同）
+    const firsts = new Set()
+    for (let i = 0; i < 40; i++) {
+      const x = distributeBikes({ registrations: roster, seats: SEATS(2), seed: 's' + i, socialHousingPublicOnly: false, stage: 2 })
+      firsts.add(x.assigned.find((a) => a.戶號 !== 'W').戶號)
+    }
+    expect([...firsts].sort()).toEqual(['F', 'X'])
+  })
+
+  it('stage all／stage 1 不受影響：視同放棄照原本的第幾輛', () => {
+    const r = run([bike('F', 1, { 配位狀態: '視同放棄' }), bike('X', 2)], { seats: SEATS(1) })
+    expect(r.assigned.map((a) => a.戶號)).toEqual(['F'])
+    expect(r.summary.放棄重抽).toBe(0)
+  })
+})
+
 describe('工作人員自行車排全體住戶之後（2026-11-27）', () => {
   const staff = (name, nth = 1) => bike(`員工-${name}`, nth, { 工作人員: 'Y' })
 

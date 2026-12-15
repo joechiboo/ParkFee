@@ -85,6 +85,8 @@ const warnings = computed(() => {
     out.set(hid, items.map((w) => ({ ...w, red: RED_TYPES.has(w.type), review: RED_TYPES.has(w.type) ? null : reviews.value.get(`${hid}|${w.type}`) || null })))
   return out
 })
+// 匯出「已處理」欄用（2026-12-15：這行曾誤落在 rows 的 map 裡，匯出一按就 ReferenceError）。
+const fmtReview = (w) => `${w.text.replace(/。.*/, '')}（${w.review.note || '已確認'}）`
 const openWarns = (hid) => (warnings.value.get(hid) || []).filter((w) => !w.review)
 
 const rows = computed(() => {
@@ -92,7 +94,6 @@ const rows = computed(() => {
   return households.value
     .map((h) => {
       const warns = warnings.value.get(h.戶號) || []
-    const fmtReview = (w) => `${w.text.replace(/。.*/, '')}（${w.review.note || '已確認'}）`
       return { ...h, problem: problemOf(h), warns, open: warns.filter((w) => !w.review).length, red: warns.some((w) => w.red), test: isTestHousehold(h.戶號) }
     })
     .filter((h) => !onlyProblem.value || h.open || (showResolved.value && h.warns.length))

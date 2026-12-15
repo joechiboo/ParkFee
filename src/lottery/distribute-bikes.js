@@ -18,6 +18,7 @@ import { mulberry32, hashSeed, seededShuffle } from './rng.js'
 import { bikeSeats, PUBLIC_BIKE_IDS } from '../map/seats.js'
 import { KIND, compareSeatId, toBikeId } from '../map/seat-id.js'
 import { REASON, VIA } from './distribute.js'
+import { FORFEIT_STATUS } from '../data/vehicleStatus.js'
 
 export const BIKE_VIA = {
   DRAW: '抽籤', // 依辦法抽車位號碼
@@ -48,6 +49,7 @@ function toEntry(r, index) {
     社宅: r.社宅 === true || r.社宅 === 'Y' || r.社宅 === 'y',
     工作人員: r.工作人員 === true || r.工作人員 === 'Y' || r.工作人員 === 'y',
     特徵: String(r.特徵 ?? ''),
+    配位狀態: String(r.配位狀態 ?? ''), // 視同放棄＝第一輪抽中但逾期未簽、已收回（stage 2 用）
     _order: index,
   }
 }
@@ -132,7 +134,12 @@ export function distributeBikes({
   // ── 各輪：第 1 輛 → 第 2 輛（辦法伍三(四)：前一輪完結後仍有剩餘才辦下一輪）──
   // 順序號跨輪連續累加，每台抽籤車一個唯一號、不重來 → 順序號即候補序。
   let seqCounter = Number(seqStart) || 0
-  const nths = [...new Set(pending.map((e) => e.第幾輛))].sort((x, y) => x - y)
+  // 第一輪抽中但逾期未簽使用書、已收回的（配位狀態＝視同放棄）：比照機車（2026-12-09、12-15 使用者定），
+  //   回第二輪重抽，併入第 2 輛那一組抽順序號——不排在第 1 輛候補者前面，也不墊底。
+  const groupOf = (e) => (STAGE === 2 && e.配位狀態 === FORFEIT_STATUS ? Math.max(2, e.第幾輛) : e.第幾輛)
+  const redraw = pending.filter((e) => groupOf(e) !== e.第幾輛).length
+  if (redraw) say(`第一輪放棄重抽：${redraw} 台，併入第 2 輛那一組抽順序號`)
+  const nths = [...new Set(pending.map(groupOf))].sort((x, y) => x - y)
 
   // 抽一組（住戶的某一輪、或工作人員）：洗牌定順序號，依序從洗牌後的池取位；取不到列候補。
   function drawGroup(cands, roundKey, name, via) {
@@ -189,7 +196,7 @@ export function distributeBikes({
 
   // 候選＝本輪序號的車。「一戶一位」不適用自行車：辦法伍三(四) 是「第一輛全部辦完、
   // 有剩餘才辦第二輛」，同一戶本來就可能同時有第一與第二輛，由 第幾輛 分輪即可。
-  for (const nth of nths) drawGroup(pending.filter((e) => e.第幾輛 === nth), nth, `R${nth} 第 ${nth} 輛自行車`, BIKE_VIA.DRAW)
+  for (const nth of nths) drawGroup(pending.filter((e) => groupOf(e) === nth), nth, `R${nth} 第 ${nth} 輛自行車`, BIKE_VIA.DRAW)
 
   // 工作人員（第二輪／一次跑完）：還有住戶候補 → 全數暫緩，不搶住戶的候補位；住戶都配到才撿剩位。
   if (staff.length) {
@@ -220,6 +227,7 @@ export function distributeBikes({
       assigned: assigned.length,
       落選: lost.length,
       待第二輪: waiting.length,
+      放棄重抽: redraw,
       remaining: available.size,
       順序號迄: seqCounter, // 第二輪的 seqStart 填這個數
     },
