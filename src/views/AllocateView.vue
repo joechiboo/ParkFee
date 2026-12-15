@@ -325,7 +325,7 @@ function downloadResultCSV(pub = true) {
           <label class="inline-flex items-center gap-1">順序號接續 <input v-model.number="seqStart" type="number" min="0" class="w-16 rounded border border-slate-300 px-1 py-0.5" /> 號之後</label>
           <label class="inline-flex items-center gap-1">自行車順序號接續 <input v-model.number="bikeSeqStart" type="number" min="0" class="w-16 rounded border border-slate-300 px-1 py-0.5" /> 號之後</label>
           <label class="inline-flex items-center gap-1 font-medium text-slate-800"><input v-model="residentsOnly" type="checkbox" /> 只抽住戶（重機與工作人員另排一梯，本輪列待安排）</label>
-          <label class="inline-flex items-center gap-1"><input v-model="extraSmallFirst" type="checkbox" /> 第 2 輛起補位先取小位（把相鄰大位留給重機；關掉則重機幾乎排不到）</label>
+          <label class="inline-flex items-center gap-1"><input v-model="extraSmallFirst" type="checkbox" /> 第 2 輛起補位先取小位（離本棟電梯近的先；把相鄰大位留給重機）</label>
           <span>請先到維護頁「未繳費」解除第一輪逾期者，再重新匯出名冊（中籤者帶車位編號＝免抽；被解除的視同放棄者回來重抽，與第 2 輛同一組）；發佈只寫入本輪新配的，不動第一輪。</span>
         </div>
       </fieldset>

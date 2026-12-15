@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { distribute, drawHeavy, REASON, VIA } from './distribute.js'
 import { motorSeats } from '../map/seats.js'
+import towerPriority from '../map/tower-priority.json' with { type: 'json' }
 import { buildRoster } from '../data/registry.js'
 import { sampleRoster } from '../data/sample.js'
 
@@ -666,6 +667,32 @@ describe('兩輪抽籤（stage 1＝12/1 只抽第 1 輛；stage 2＝12/15 補位
     const on = run(roster, { stage: 2, computerPickOrder: () => ['2', '3', '4'], extraSmallFirst: true })
     expect(on.assigned.find((a) => a.車號 === 'A2').車位編號).toBe('4') // 先取小位
     expect(on.assigned.find((a) => a.車號 === 'H1').車位編號).toBe('2、3')
+  })
+
+  // 2026-12-15 第二輪實際發生：先取小位只照編號發，E～H 棟被配到 A～D 棟那一側。
+  it('stage 2 extraSmallFirst：小位從離本棟電梯最近的取，不是全場最低號', () => {
+    const cores = towerPriority.meta.cores
+    const d = (s, t) => Math.hypot(s.x - cores[t].x, s.y - cores[t].y)
+    const all = motorSeats()
+    const small = all.filter((s) => s.type === '小' && !s.public)
+    const homes = { 'A1-5': 'AB', 'C1-5': 'CD', 'E1-5': 'EF', 'G1-5': 'GH' }
+    for (const [hid, t] of Object.entries(homes)) {
+      const r = distribute({ registrations: [{ 戶號: hid, 車號: 'T2', 第幾輛: 2 }], seats: all, seed: 'near', stage: 2, extraSmallFirst: true })
+      const got = all.find((s) => String(s.id) === r.assigned[0].車位編號)
+      expect(got.type).toBe('小')
+      expect(d(got, t)).toBe(Math.min(...small.map((s) => d(s, t))))
+    }
+  })
+
+  it('stage 2 extraSmallFirst：同棟多台依順序號由近到遠取，不重複', () => {
+    const regs = Array.from({ length: 12 }, (_, i) => ({ 戶號: `H${(i % 8) + 1}-${i + 2}`, 車號: `H${i}`, 第幾輛: 2 }))
+    const all = motorSeats()
+    const { x, y } = towerPriority.meta.cores.GH
+    const r = distribute({ registrations: regs, seats: all, seed: 'many', stage: 2, extraSmallFirst: true })
+    const got = [...r.assigned].sort((a, b) => a.順序號 - b.順序號).map((a) => all.find((s) => String(s.id) === a.車位編號))
+    const dist = got.map((s) => Math.hypot(s.x - x, s.y - y))
+    expect(new Set(got.map((s) => s.id)).size).toBe(12)
+    expect(dist).toEqual([...dist].sort((a, b) => a - b))
   })
 
   it('stage 2：重機湊不到相鄰兩格不擋工作人員撿剩位（讓出單格也幫不了重機）', () => {

@@ -1,6 +1,21 @@
 import { describe, it, expect } from 'vitest'
 import { rosterWarnings, rosterWarningItems, WARN_TYPE, RED_TYPES, nearPlate, smallSeatProblem } from './roster-warnings.js'
 import { plateProblem, plateKey, normalizeTWPlate } from './plate.js'
+import { SWAP_SEATS } from './seat-swap.js'
+
+describe('第二輪換位提醒', () => {
+  const car = (戶號, 第幾輛, 車位編號, 車種 = '一般') => ({ 戶號, 電話: '', 志願落選保底: true, vehicles: [{ 車號: 'ABC-1234', 車種, 第幾輛, 車位編號 }] })
+  const has = (h) => (rosterWarningItems([h]).get(h.戶號) || []).some((w) => w.type === WARN_TYPE.SWAP_SEAT)
+  it('名單 18 戶 19 台；還在原格才提醒，換走或別台不提醒', () => {
+    expect(SWAP_SEATS).toHaveLength(19)
+    expect(new Set(SWAP_SEATS.map((s) => s.戶號)).size).toBe(18)
+    expect(has(car('F6-8', 2, '61'))).toBe(true)
+    expect(has(car('F6-8', 2, '600'))).toBe(false)
+    expect(has(car('F6-8', 1, '61'))).toBe(false)
+    expect(has(car('F6-8', 2, '61', '自行車'))).toBe(false)
+    expect(has(car('F6-9', 2, '61'))).toBe(false)
+  })
+})
 
 describe('車號像不像車牌', () => {
   it('正常車牌通過', () => {

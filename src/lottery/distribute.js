@@ -143,6 +143,13 @@ function makePool(seats) {
       const s = remainingOf(type, ok)[0]
       return s ? this.take(s.id) : null
     },
+    // 離指定電梯（座標）最近的一格；沒給電梯或車位沒有座標 → 同 takeLowest（照編號）。距離相同取編號小的。
+    takeNearest(type, ok, core) {
+      const left = remainingOf(type, ok)
+      if (!core || !left.length || left.some((s) => s.x == null || s.y == null)) return this.takeLowest(type, ok)
+      const d2 = (s) => (s.x - core.x) ** 2 + (s.y - core.y) ** 2
+      return this.take(left.reduce((best, s) => (d2(s) < d2(best) ? s : best)).id)
+    },
     countOf: (type, ok) => remainingOf(type, ok).length,
     remaining: () => byId.size - taken.size,
   }
@@ -219,7 +226,7 @@ export function distribute({
   //   'all'（預設）：一次跑完，供每月演練與既有測試；行為與加 stage 前完全相同。
   stage = 'all',
   seqStart = 0, // 順序號起算（stage 2 可接續第一輪最後一號；預設從 1 開始）
-  // stage 2 專用：第 2 輛起的電腦補位先取小位、再取大位（tower-priority 只排了大位，一般機車全往大位塞會把
+  // stage 2 專用：第 2 輛起的電腦補位先取小位（離本棟電梯近的先）、再取大位（tower-priority 只排了大位，一般機車全往大位塞會把
   //   重機要的相鄰兩大位用光）。第 1 輛補位不受影響，仍是本棟靠電梯。待管委會定，預設關。
   extraSmallFirst = false,
   // stage 2 專用：只抽住戶的一般機車，重機與工作人員另排一梯（2026-12-15 使用者定）。
@@ -383,8 +390,10 @@ export function distribute({
   //    社宅戶＝「公益位由小到大」（僅 20 格、同一區，不需分棟排序；tower-priority 不含公益位）。
   //    保底一位優先：先第 1 輛、再第 2 輛+，同組依順序號。凍結位不在池中 → 自動略過。
   //    'all'：只救有勾「電腦選號」者，跑一次；stage 2：落空者一律補位（force），第 1 輛在第 2 輛抽之前先補。
-  //    fallback：候選序（只有大位）用完後，改取全場最低號可用位（先小後大）——只在 stage 2 強制補位時開。
-  //    smallFirst：先取全場最低號小位，取不到才走候選序（stage 2 第 2 輛起、extraSmallFirst 時）。
+  //    fallback：候選序（只有大位）用完後，改取離本棟電梯最近的可用位（先小後大）——只在 stage 2 強制補位時開。
+  //    smallFirst：先取離本棟電梯最近的小位，取不到才走候選序（stage 2 第 2 輛起、extraSmallFirst 時）。
+  //      2026-12-16 修：原本取「全場最低號小位」、不看棟別，12/15 第二輪 43 台因此全落在 11～66 號，
+  //      E～H 棟 19 台被配到 A～D 棟那一側。改後用同名冊同種子重跑，結果與 12/15 已發佈的不同（重現要用 8ea77bd）。
   function runComputer({ force = false, nths = null, name = '電腦選位（本棟靠電梯補位）', round = '電腦', fallback = false, smallFirst = false } = {}) {
     const key = (x) => `${x.戶號}|${x.車號}|${x.第幾輛}`
     // 公益位候選序：優先用 tower-priority.json 的區順序（zones.公益，可手排），
@@ -413,8 +422,9 @@ export function distribute({
     const rescued = new Set()
     for (const { l, e } of targets) {
       const ok = eligibleFor(e)
+      const core = TP_CORES[householdTower(e.戶號)] ?? null
       let picked = null
-      if (smallFirst) picked = pool.takeLowest('小', ok)
+      if (smallFirst) picked = pool.takeNearest('小', ok, core)
       if (!picked)
         for (const id of pickOrder(e.戶號, e)) {
           const s0 = pool.seatOf(id)
@@ -423,7 +433,7 @@ export function distribute({
             break
           }
         }
-      if (!picked && fallback) picked = pool.takeLowest('小', ok) || pool.takeLowest('大', ok)
+      if (!picked && fallback) picked = pool.takeNearest('小', ok, core) || pool.takeNearest('大', ok, core)
       if (!picked) continue // 本棟＋鄰棟皆無剩 → 維持落選
       record(e, [{ id: picked.id, type: picked.type }], VIA.COMPUTER, l.輪次, l.順序號)
       assignedHouse.add(e.戶號)

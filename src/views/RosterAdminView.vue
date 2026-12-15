@@ -9,7 +9,8 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { listHouseholds, renameHousehold, deleteHousehold, reviewWarning, signVehicles, lockedSeats, refreshLocked } from '../store/locked.js'
 import { motorSeats } from '../map/seats.js'
-import { rosterWarningItems, RED_TYPES } from '../data/roster-warnings.js'
+import { rosterWarningItems, RED_TYPES, WARN_TYPE } from '../data/roster-warnings.js'
+import { needsSwap } from '../data/seat-swap.js'
 import { editTarget } from '../store/editTarget.js'
 import { normalizeHousehold, householdProblem, isTestHousehold } from '../data/household.js'
 import { toCSV, parseCSV } from '../data/csv.js'
@@ -69,6 +70,7 @@ const FILTERS = {
   paidUnsigned: (v) => payStateOf(v) === 'paid' && needSign(v),
   unsigned: needSign,
   signed: signedOf,
+  swap: (v) => swapPlates.value.has(v.車號),
 }
 const fmtSign = (d) => {
   const m = String(d || '').match(/^\d{4}-(\d{2})-(\d{2})/)
@@ -87,6 +89,15 @@ const warnings = computed(() => {
 })
 // 匯出「已處理」欄用（2026-12-15：這行曾誤落在 rows 的 map 裡，匯出一按就 ReferenceError）。
 const fmtReview = (w) => `${w.text.replace(/。.*/, '')}（${w.review.note || '已確認'}）`
+// 第二輪待換位（2026-12-16，seat-swap.js）：還在原格、且沒按「已處理」（不換）的車號。
+const swapPlates = computed(() => {
+  const out = new Set()
+  for (const h of households.value) {
+    if (reviews.value.has(`${h.戶號}|${WARN_TYPE.SWAP_SEAT}`)) continue
+    for (const v of h.vehicles || []) if (needsSwap(h.戶號, v)) out.add(v.車號)
+  }
+  return out
+})
 const openWarns = (hid) => (warnings.value.get(hid) || []).filter((w) => !w.review)
 
 const rows = computed(() => {
@@ -94,7 +105,7 @@ const rows = computed(() => {
   return households.value
     .map((h) => {
       const warns = warnings.value.get(h.戶號) || []
-      return { ...h, problem: problemOf(h), warns, open: warns.filter((w) => !w.review).length, red: warns.some((w) => w.red), test: isTestHousehold(h.戶號) }
+      return { ...h, swap: (h.vehicles || []).some((v) => swapPlates.value.has(v.車號)), problem: problemOf(h), warns, open: warns.filter((w) => !w.review).length, red: warns.some((w) => w.red), test: isTestHousehold(h.戶號) }
     })
     .filter((h) => !onlyProblem.value || h.open || (showResolved.value && h.warns.length))
     .filter((h) => !payFilter.value || (h.vehicles || []).some(FILTERS[payFilter.value]))
@@ -375,7 +386,7 @@ async function doRename() {
       <div>
         <h1 class="text-2xl font-bold">登記名冊</h1>
         <p class="mt-1 text-sm text-slate-500">
-          目前全部登記。可匯出、代住戶修改登記內容、更正填錯的戶號、刪除重複登記。黃底是需要聯繫住戶確認的戶，紅字寫要確認什麼。內含電話與車號，請勿外流。
+          目前全部登記。可匯出、代住戶修改登記內容、更正填錯的戶號、刪除重複登記。黃底是需要聯繫住戶確認的戶，橘底是第二輪待換位的戶，紅字寫要確認什麼。內含電話與車號，請勿外流。
         </p>
       </div>
       <div class="flex gap-2">
@@ -399,6 +410,7 @@ async function doRename() {
       <span v-if="stats.已簽 || stats.未簽">使用書已簽 <b class="text-emerald-700">{{ stats.已簽 }}</b>・未簽 <b class="text-amber-700">{{ stats.未簽 }}</b> 台<template v-if="stats.已繳未簽">（其中機車已繳未簽 <b class="text-rose-700">{{ stats.已繳未簽 }}</b>）</template></span>
       <span v-if="stats.紅" class="rounded bg-red-200 px-2 py-0.5 font-medium text-red-900">抽籤前必須處理 {{ stats.紅 }} 戶</span>
       <span v-if="stats.有誤" class="rounded bg-yellow-200 px-2 py-0.5 font-medium text-yellow-900">需聯繫確認 {{ stats.有誤 }} 戶</span>
+      <button v-if="swapPlates.size" class="rounded bg-orange-300 px-2 py-0.5 font-medium text-orange-950 hover:bg-orange-400" title="點一下只看這些戶，再點一下取消" @click="payFilter = payFilter === 'swap' ? '' : 'swap'">第二輪待換位 {{ swapPlates.size }} 台</button>
       <span v-if="stats.已處理" class="rounded bg-emerald-100 px-2 py-0.5 font-medium text-emerald-800">已處理 {{ stats.已處理 }} 戶</span>
       <span class="ml-auto flex flex-wrap items-center gap-3">
         <label class="flex cursor-pointer items-center gap-1 text-slate-600">
@@ -415,6 +427,7 @@ async function doRename() {
           <option value="paidUnsigned">機車已繳費、未簽使用書</option>
           <option value="unsigned">有車位、未簽使用書（含自行車）</option>
           <option value="signed">已簽使用書</option>
+          <option value="swap">第二輪待換位</option>
         </select>
         <input v-model="keyword" type="search" placeholder="搜尋戶號／車號／電話" class="w-52 rounded border border-slate-300 px-2 py-1 text-sm" />
         <span v-if="filtering" class="rounded bg-sky-100 px-2 py-0.5 font-medium text-sky-900">
@@ -473,7 +486,7 @@ async function doRename() {
         </thead>
         <tbody>
           <template v-for="h in rows" :key="h.戶號">
-            <tr class="border-t border-slate-100 align-top" :class="h.red ? 'bg-red-100' : h.open ? 'bg-yellow-100' : h.warns.length ? 'bg-emerald-50' : ''">
+            <tr class="border-t border-slate-100 align-top" :class="h.red ? 'bg-red-100' : h.swap ? 'bg-orange-200' : h.open ? 'bg-yellow-100' : h.warns.length ? 'bg-emerald-50' : ''">
               <td class="px-3 py-2">
                 <b class="font-mono">{{ h.戶號 }}</b>
                 <span v-if="h.工作人員" class="ml-1 rounded bg-slate-200 px-1 text-xs">工作人員</span>
@@ -500,6 +513,7 @@ async function doRename() {
                   <span v-if="v.車位編號" class="ml-1 rounded bg-indigo-100 px-1 text-xs text-indigo-800">
                     車位 {{ displaySeatIds(v.車位編號) }}
                   </span>
+                  <span v-if="swapPlates.has(v.車號)" class="ml-1 rounded bg-orange-500 px-1 text-xs font-medium text-white">待換位</span>
                   <span v-if="payStateOf(v) === 'paid'" class="ml-1 rounded bg-emerald-100 px-1 text-xs text-emerald-800">已繳</span>
                   <span v-else-if="payStateOf(v) === 'due'" class="ml-1 rounded bg-amber-100 px-1 text-xs text-amber-800">待繳</span>
                   <span v-else-if="payStateOf(v) === 'none' && v.配位狀態" class="ml-1 text-xs text-slate-400">{{ v.配位狀態 }}</span>

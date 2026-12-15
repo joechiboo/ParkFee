@@ -6,6 +6,7 @@
 // 只提示、不改資料；每一句都寫明要確認什麼。
 import { householdProblem } from './household.js'
 import { plateKey, plateProblem } from './plate.js'
+import { needsSwap } from './seat-swap.js'
 
 const BIKE = '自行車'
 const phoneKey = (p) => String(p || '').replace(/[^0-9]/g, '')
@@ -31,6 +32,7 @@ export const WARN_TYPE = {
   SAME_VEHICLE: 'same-vehicle', // 同一台車登記兩戶
   NEAR_PLATE: 'near-plate', // 車號只差一字
   SAME_PHONE: 'same-phone', // 同電話多戶
+  SWAP_SEAT: 'swap-seat-2026r2', // 第二輪電腦選號配到離本棟較遠的車位，要問住戶換不換（seat-swap.js）
   SMALL_SEAT: 'small-seat', // 志願小位與車位對不上（勾被取消但格子還鎖著、或掛在第 2 輛以後）
 }
 
@@ -89,6 +91,8 @@ export function rosterWarningItems(households, { seats = null, locked = null } =
       if (v.車種 === BIKE) continue
       const pp = plateProblem(v.車號)
       const sp = smallSeatProblem(v)
+      if (needsSwap(h.戶號, v))
+        add(h.戶號, WARN_TYPE.SWAP_SEAT, `第 ${v.第幾輛} 輛配到的車位 ${v.車位編號} 離本棟較遠（第二輪電腦選號的系統問題）。請問住戶要不要換到本棟附近的小位：要換 → 到車位維護頁改指派，換好後這則提醒會自動消失；不換 → 按右邊「已處理」並備註「不換」。費用不變，已簽的使用書要更正車位號`)
       if (sp) add(h.戶號, WARN_TYPE.SMALL_SEAT, sp)
       if (pp) add(h.戶號, WARN_TYPE.PLATE, `車號「${v.車號}」不是車牌，目前被當成機車（會抽機車位、收 1,200 元）。請問住戶這是什麼車：沒有車牌的自行車請改登記為自行車；確實是機車請補上正確車牌`)
       motors.push({ hid: h.戶號, plate: v.車號, key: plateKey(v.車號) })
