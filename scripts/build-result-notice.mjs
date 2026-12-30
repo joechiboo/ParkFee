@@ -7,7 +7,7 @@
 // 用法：
 //   node scripts/build-result-notice.mjs --csv private/配位結果-公告版.csv --round 1 --announce 2026-12-01 --out private/抽籤結果公告.pdf
 //   加 --sample 會在每頁印「樣張」浮水印（示範資料用）；--watermark 模擬 可換浮水印文字（隱含 --sample）。
-//   --round 1｜2 決定標題與說明文字；--deadline 省略時取 CSV 內的簽約期限。
+//   --round 1｜2｜final 決定標題與說明文字（final＝兩輪與重機選位後的最終分配表，不印應繳與期限，2026-12-30 經理要求）；--deadline 省略時取 CSV 內的簽約期限。
 //   --deadline-time 截止時刻（印在日期與星期後面）；第一輪預設「晚上 8 點」（經理 2026-11-27：12/11 晚上 8 點截止），
 //     第二輪預設不印時刻；要拿掉就給 --deadline-time ""。
 //   --by-tower：依 AB、CD、EF、GH 棟各產一份（檔名加 -AB 等），張貼在各棟海報旁（經理 2026-11-26）；
@@ -43,7 +43,8 @@ const merge = process.argv.includes('--merge')
 
 const allRows = parseCSVObjects(readFileSync(csvPath, 'utf8').replace(/^\ufeff/, ''))
 const hasHid = allRows.some((r) => r.戶號)
-const deadline = arg('deadline') || allRows.find((r) => r.簽約期限)?.簽約期限 || ''
+const isFinal = round === 'final'
+const deadline = isFinal ? '' : arg('deadline') || allRows.find((r) => r.簽約期限)?.簽約期限 || ''
 const dtIdx = process.argv.indexOf('--deadline-time')
 const deadlineTime = dtIdx >= 0 ? (process.argv[dtIdx + 1] ?? '') : round === '1' ? '晚上 8 點' : ''
 if (byTower && !hasHid) {
@@ -119,7 +120,9 @@ const table = (heads, cells) => (list) =>
         .join('')}</tbody></table>`
     : ''
 const fee = (r) => (r.狀態 === '已繳' ? '已繳' : Number(r.應繳金額) ? Number(r.應繳金額).toLocaleString() : '')
-const tAssigned = table(
+const tAssigned = isFinal
+  ? table(['車號', '車位', '類型', '備註'], (r) => `<td>${esc(r.車號)}</td><td class="seat">${esc(r.車位編號)}</td><td>${esc(r.車位類型)}</td><td class="via">${esc(r.備註)}</td>`)
+  : table(
   ['車號', '車位', '類型', '應繳', '配位方式'],
   (r) =>
     `<td>${esc(r.車號)}</td><td class="seat">${esc(r.車位編號)}</td><td>${esc(r.車位類型)}</td><td class="num">${fee(r)}</td><td class="via">${esc(viaLabel(r.備註))}</td>`,
@@ -128,10 +131,13 @@ const tOther = table(['車號', '狀態', '說明'], (r) => `<td>${esc(r.車號)
 const tBike = table(['車輛', '車位', '配位方式'], (r) => `<td>${esc(plate(r.車號))}</td><td class="seat">${esc(r.車位編號)}</td><td>${esc(r.備註)}</td>`)
 const tBikeMissed = table(['車輛', '狀態', '說明'], (r) => `<td>${esc(plate(r.車號))}</td><td>${esc(r.狀態)}</td><td>${esc(r.備註)}</td>`)
 
-const title = `樂菲莊園社區 116 年度機車及自行車停車位　第${round === '2' ? '二' : '一'}輪抽籤結果公告`
+const title = isFinal
+  ? '樂菲莊園社區 116 年度機車及自行車停車位　車位分配表'
+  : `樂菲莊園社區 116 年度機車及自行車停車位　第${round === '2' ? '二' : '一'}輪抽籤結果公告`
 const groupLine = group ? `<div class="group">${esc(group)}</div>` : ''
-const notes =
-  round === '2'
+const notes = isFinal
+  ? ['本表為兩輪抽籤、重型機車選位及換位後的車位分配結果，自 116 年 1 月 1 日起依本表停放。', '重型機車使用相鄰兩個大車位。']
+  : round === '2'
     ? [
         `機車配到車位者請於 <b>${rocDeadline(deadline)}</b> 前完成簽約及繳費，逾期視同放棄。`,
         '本公告只列第二輪新分配的車輛；第一輪已配到車位者不再重列。',
@@ -142,13 +148,13 @@ const notes =
         '「待第二輪」：每戶第 2 輛起的機車與自行車，於第二輪抽籤分配。「待安排」：重型機車，另行安排相鄰兩個大車位。',
         '「未中」：本輪未配到車位，併入第二輪分配。',
       ]
-notes.push('應繳金額為機車位年度清潔費；自行車位免費。', '名單先列機車、後列自行車，各依戶號排序。對結果有疑問，請洽管理中心或 A、B 棟櫃台秘書。')
+notes.push(...(isFinal ? [] : ['應繳金額為機車位年度清潔費；自行車位免費。']), '名單先列機車、後列自行車，各依戶號排序。對結果有疑問，請洽管理中心或 A、B 棟櫃台秘書。')
 
 const count = (label, n) => (n ? `${label} ${n} 輛` : '')
 const head = `
 <h1>${esc(title)}</h1>
 ${groupLine}
-<div class="meta">${announce ? `公告日期：${roc(announce)}　` : ''}${deadline ? `繳費期限：${rocDeadline(deadline)}　` : ''}${[count('機車配到', assigned.length), count('自行車配到', bikeAssigned.length)].filter(Boolean).join('、')}</div>
+<div class="meta">${announce ? `${isFinal ? '資料日期' : '公告日期'}：${roc(announce)}　` : ''}${deadline ? `繳費期限：${rocDeadline(deadline)}　` : ''}${[count(isFinal ? '機車' : '機車配到', assigned.length), count(isFinal ? '自行車' : '自行車配到', bikeAssigned.length)].filter(Boolean).join('、')}</div>
 <ol class="notes">${notes.map((n) => `<li>${n}</li>`).join('')}</ol>`
 
 const sections = [
